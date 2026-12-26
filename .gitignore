@@ -1,0 +1,20 @@
+# Keys. Never commit these.
+.env
+.env.*
+
+# The owner's own data: settings, memory, reminders, logs, backups
+/data/
+
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Speech models, about 230 MB, and one file is over GitHub's limit of 100 MB.
+# Needed to run: piper/en_GB-vctk-medium, whisper-base.en, and in wake/
+# hey_jarvis_v0.1, melspectrogram, embedding_model and silero_vad.
+/models/
+
+# Scratch work
+/.build/
