@@ -1,0 +1,94 @@
+"""What Jarvis can do with the PC. windows.py does it, dry_run.py only writes it down."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Protocol
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from jarvis.cancel import CancelToken
+
+
+@dataclass(frozen=True)
+class AppEntry:
+    name: str
+    app_id: str
+
+
+@dataclass(frozen=True)
+class WindowInfo:
+    handle: int
+    title: str
+    program: str
+    description: str
+
+
+@dataclass(frozen=True)
+class ChildResult:
+    """How a child process ended. The code is None when it was stopped because its time was over."""
+
+    code: int | None
+    out: str
+    err: str
+    timed_out: bool
+    seconds: float
+
+
+class PcProblem(Exception):
+    """Windows couldn't do it. The message is one plain sentence."""
+
+
+class Pc(Protocol):
+    def installed_apps(self) -> list[AppEntry]: ...
+
+    def open_app(self, app: AppEntry) -> None: ...
+
+    def windows(self) -> list[WindowInfo]: ...
+
+    def close_window(self, handle: int) -> None: ...
+
+    def open_url(self, url: str) -> None: ...
+
+    def open_path(self, path: Path) -> None: ...
+
+    def volume(self) -> tuple[int, bool]:
+        """Percent, and whether it is muted."""
+        ...
+
+    def set_volume(self, percent: int) -> None: ...
+
+    def set_muted(self, muted: bool) -> None: ...
+
+    def brightness(self) -> int | None:
+        """Percent, or None for a screen whose brightness Windows can't change."""
+        ...
+
+    def set_brightness(self, percent: int) -> None: ...
+
+    def media_key(self, action: str) -> None: ...
+
+    def lock(self) -> None: ...
+
+    def power(self, action: str) -> None:
+        """Shuts down, restarts or sleeps at once. The countdown before it is in power.py."""
+        ...
+
+    def starts_with_windows(self) -> bool:
+        """Whether Windows opens Jarvis when the owner signs in."""
+        ...
+
+    def start_with_windows(self, on: bool) -> None: ...
+
+    def screenshot(self) -> bytes:
+        """The main screen as a JPEG."""
+        ...
+
+    def clipboard_text(self) -> str | None: ...
+
+    def recycle(self, path: Path) -> None: ...
+
+    def powershell(self, script: str, seconds: int, token: CancelToken) -> ChildResult: ...
+
+    def python(self, code: str, seconds: int, token: CancelToken) -> ChildResult: ...
