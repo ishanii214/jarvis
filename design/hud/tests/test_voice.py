@@ -552,7 +552,7 @@ def test_h12_in_one_breath(with_eleven: tuple[Talk, Ears], studio: Studio, eleve
 
 def test_h12_a_follow_up(with_eleven: tuple[Talk, Ears], studio: Studio, eleven: FakeElevenLabs) -> None:
     j, ears = with_eleven
-    eleven.hears("Hey Jarvis, what time is it?", "And tomorrow?")
+    eleven.hears(*["Hey Jarvis, what time is it?"] * 3)                      # It goes out again after every short pause in it.
     mark, _ = j.hear(0.3, studio.say("Hey Jarvis, what time is it?"))
     j.user(mark)
     assert ears.one("time")
@@ -560,6 +560,8 @@ def test_h12_a_follow_up(with_eleven: tuple[Talk, Ears], studio: Studio, eleven:
     opened = j.events.until("state", speaking, 30, state="listening")
     assert j.events.all[opened]["hint"] == "Anything else? No need to say my name."
     time.sleep(2)
+    eleven._words.clear()
+    eleven.hears(*["And tomorrow?"] * 3)
     mark, _ = j.hear(studio.say("And tomorrow?"))
     assert j.user(mark) == "and tomorrow?" and ears.one("tomorrow") and len(j.calls) == 2
     j.rest()
@@ -585,7 +587,7 @@ def test_h12_interrupting_a_story(with_eleven: tuple[Talk, Ears], studio: Studio
 def test_h12_a_pause_and_stop(with_eleven: tuple[Talk, Ears], studio: Studio, eleven: FakeElevenLabs) -> None:
     j, ears = with_eleven
     mark = working(j)
-    eleven.hears("Stop.")
+    eleven.hears("Hey Jarvis.", "Stop.")                                     # The name goes out as well, because it might have been all.
     j.hear(studio.say("Hey Jarvis."), 1.2, studio.say("Stop."))
     j.events.until("reply_close", mark, 12, note="Stopped")
     assert ears.one("stop") and len(j.calls) == 1 and asked_since(j, mark) == ["play slow"]
@@ -796,8 +798,9 @@ def test_e08_a_script_takes_a_spoken_yes(talk: Callable[..., Talk], studio: Stud
     assert "run a small script" in " ".join(studio.words(output(j)))
     j.hear(studio.say("Hey Jarvis."), 1.5, studio.say("Yes."))
     j.events.until("card_close", mark, 20)
+    # Not before PowerShell has ended, because rest() stops that, too.
+    assert [s for _, s in j.finish(mark, 60).steps] == ["done"]
     j.rest()
-    assert [s for _, s in Turn(j.events.all[mark:]).steps] == ["done"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1223,7 +1226,7 @@ def test_f13_levels_while_speaking(talk: Callable[..., Talk]) -> None:
     assert all(a != b for a, b in zip(sounds, sounds[1:]))
     j.rest()
     time.sleep(0.3)
-    assert j.events.levels[-1][1] == 0
+    assert j.events.levels[-1][1][0] == 0
 
 
 def test_audio_files_that_cannot_be_used(talk: Callable[..., Talk]) -> None:
