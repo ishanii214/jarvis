@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#02040A">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="Put Jarvis on Windows, Mac, Linux, Android, iPhone or iPad.">
+<meta name="robots" content="noindex">
+<title>Get Jarvis</title>
+<link rel="icon" href="app/icons/icon-192.png" type="image/png">
+<link rel="stylesheet" href="site.css">
+<script defer src="qr.js"></script>
+<script defer src="site.js"></script>
+</head>
+<body>
+<header>
+  <img src="app/icons/icon-192.png" width="96" height="96" alt="">
+  <h1>Get Jarvis</h1>
+  <p>An assistant you talk to, in English, Hindi and Hinglish.</p>
+</header>
+
+<main>
+  <section id="phone" hidden>
+    <canvas id="code" role="img" aria-label="QR code with the address of this page"></canvas>
+    <div>
+      <h2>For your phone</h2>
+      <p>Point its camera at this code, then touch the link.</p>
+    </div>
+  </section>
+
+  <section id="devices" aria-label="Devices">
+    <details id="windows" name="device">
+      <summary>Windows</summary>
+      <p><a class="button" href="{setup}" download>Download for Windows</a></p>
+      <p class="small">Version {version}, {size}. For Windows 11, and Windows 10 from version 2004 on.</p>
+      <ol>
+        <li>Open the file that you have downloaded. If the browser holds it back, choose <b>Keep</b> in its list of downloads.</li>
+        <li>Windows may say that it protected your PC, because this file has no paid signature. If you trust whoever gave you this page, choose <b>More info</b>, then <b>Run anyway</b>.</li>
+        <li>Follow the pages. About {load} MB are loaded, so it takes a few minutes.</li>
+        <li>Jarvis opens and asks for your key.</li>
+      </ol>
+      <p>This is the full Jarvis: it hears its name and can use the PC for you.</p>
+      <p>On a work PC that allows no new programs, or one with an ARM processor, <a href="app/#install">use Jarvis in the browser</a>.</p>
+    </details>
+
+    <details id="iphone" name="device">
+      <summary>iPhone and iPad</summary>
+      <p><a class="button" href="app/#install">Open Jarvis</a></p>
+      <ol>
+        <li>Do this in <b>Safari</b>.</li>
+        <li>Touch <b>Share</b>, the square with the arrow. On newer iPhones it is behind the three dots.</li>
+        <li>Touch <b>Add to Home Screen</b>, then <b>Add</b>.</li>
+        <li>Open Jarvis from the Home Screen and put in your key there.</li>
+      </ol>
+      <p class="small">It needs iOS 16.4 or newer.</p>
+    </details>
+
+    <details id="android" name="device">
+      <summary>Android</summary>
+      <p><a class="button" href="app/#install">Open Jarvis</a></p>
+      <ol>
+        <li>Do this in <b>Chrome</b>.</li>
+        <li>Touch <b>Install Jarvis</b>. If the button isn't there yet: the three dots, <b>Add to Home screen</b>, <b>Install</b>.</li>
+        <li>Open Jarvis from its icon and put in your key.</li>
+      </ol>
+    </details>
+
+    <details id="mac" name="device">
+      <summary>Mac</summary>
+      <p><a class="button" href="app/#install">Open Jarvis</a></p>
+      <ol>
+        <li>In <b>Safari</b>: the menu <b>File</b>, then <b>Add to Dock</b>, then <b>Add</b>. In Chrome: the install sign at the right end of the address bar.</li>
+        <li>Open Jarvis from the Dock and put in your key there.</li>
+      </ol>
+      <p class="small">Safari needs macOS Sonoma or newer.</p>
+    </details>
+
+    <details id="linux" name="device">
+      <summary>Linux and Chromebook</summary>
+      <p><a class="button" href="app/#install">Open Jarvis</a></p>
+      <ol>
+        <li>Do this in <b>Google Chrome</b> or <b>Edge</b>. Chromium and Brave work, too, but can't hear you without an ElevenLabs key.</li>
+        <li>Click <b>Install Jarvis</b>, or the install sign at the right end of the address bar.</li>
+        <li>Open Jarvis from your applications and put in your key.</li>
+      </ol>
+    </details>
+  </section>
+
+  <section>
+    <h2>What you need</h2>
+    <ul>
+      <li>A Claude key of your own. Jarvis shows you where to get it. Claude costs money for each use, and you pay Anthropic directly.</li>
+      <li>If you like, an ElevenLabs key for a more natural voice.</li>
+    </ul>
+    <h2>What is different</h2>
+    <p>Only Jarvis for Windows can control the computer and listen for its name. On every other device you press the ring and talk. It answers, searches the web, looks at photos, sets timers, and prepares messages and calls that you send with one touch.</p>
+    <p class="small">For private use only, not for earning money. Your keys and conversations stay on your device; what you ask goes to Anthropic, and to ElevenLabs if you use it.</p>
+  </section>
+</main>
+</body>
+</html>

@@ -1,0 +1,7 @@
+This is Jarvis, an assistant for Windows 11 and 10. You talk or type to it, and it can use your PC: open things, find and tidy files, set reminders, look things up.
+
+You need a key of your own from Anthropic, and using it costs money. Jarvis shows you where to get it.
+
+Double-click the file and follow the pages. Windows will probably warn you, because I haven't paid for a signature. If this file really came from me, press "More info" and then "Run anyway".
+
+It is for private use only, not for earning money: "Hey Jarvis", the part that listens for its name, is given away on that condition.

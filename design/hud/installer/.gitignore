@@ -1,0 +1,4 @@
+# The finished setup file, and the folders in which it is tried
+out/
+trial/
+t/
