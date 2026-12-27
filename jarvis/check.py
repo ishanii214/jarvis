@@ -11,10 +11,12 @@ from typing import TYPE_CHECKING
 import numpy as np
 
 from jarvis import log
-from jarvis.brain.client import CallFailed, ClaudeClient
+from jarvis.brain.mind import CallFailed, connect
 from jarvis.brain.problems import problem_from
 from jarvis.cancel import CancelToken
+from jarvis.hands.link import Helper
 from jarvis.key import ELEVENLABS, find_key
+from jarvis.pc.child import child_environment
 from jarvis.pc.dry_run import DryRunPc
 from jarvis.pc.windows import WindowsPc
 from jarvis.settings import Settings, check_values
@@ -32,7 +34,9 @@ OK, PROBLEM, NOT_CHECKED = "OK", "PROBLEM", "NOT CHECKED"
 STATUS_WIDTH, NAME_WIDTH = 13, 20
 
 USES_FILE = "Using a file instead."
-FILES_MISSING = "Files in {folder} are missing or damaged. Copy the whole Jarvis folder again."
+FILES_MISSING = (
+    "Files in {folder} are missing or damaged. Run the Jarvis setup again, or copy the whole Jarvis folder again."
+)
 
 
 class _Problem(Exception):
@@ -69,6 +73,7 @@ class _Check:
             "Loudspeaker": self._loudspeaker,
             "Window": self._window,
             "Apps": self._apps,
+            "Other apps": self._other_apps,
         }
         statuses = set()
         for name, look in lines.items():
@@ -115,7 +120,7 @@ class _Check:
         if not key:
             raise _Problem("No key yet. Start Jarvis and paste it into the window.")
         model = self._settings.model
-        client = ClaudeClient(key, self._env.base_url)
+        client = connect(key, self._env.base_url)
         try:
             client.check_model(model, CancelToken())
         except CallFailed as failed:
@@ -195,6 +200,15 @@ class _Check:
         if not count:
             raise _Problem("Windows lists none, so Jarvis can't open any.")
         return f"Windows lists {count}."
+
+    def _other_apps(self) -> str:
+        env = self._env
+        hand = Helper(env.paths, child_environment(env.paths, env.dry_run), env.is_trial, lambda: False)
+        try:
+            count = len(hand.windows())
+        finally:
+            hand.end()
+        return f"Jarvis can work in them. Windows open now: {count}."
 
     def _files_missing(self) -> _Problem:
         return _Problem(FILES_MISSING.format(folder=self._env.paths.models))

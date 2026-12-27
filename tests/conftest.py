@@ -186,8 +186,8 @@ def brain(fake: FakeClaude) -> Iterator[Callable[..., Any]]:
 
 @pytest.fixture(scope="session")
 def edge(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Any]:
-    """A headless Edge with its own empty profile. Every test opens a page of its own in it."""
+    """A headless Edge with its own empty profile. Every test opens a page of its own in it. What the page draws in 3D would slow all of them down."""
     from devtools import HeadlessEdge
-    browser = HeadlessEdge(tmp_path_factory.mktemp("edge"))
+    browser = HeadlessEdge(tmp_path_factory.mktemp("edge"), "--disable-3d-apis")
     yield browser
     browser.close()

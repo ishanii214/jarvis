@@ -55,6 +55,8 @@ class Swallowed:
     def __init__(self) -> None:
         self.samples = 0
 
+    def prepare(self) -> None: ...
+
     def write(self, samples: np.ndarray) -> None:
         self.samples += len(samples)
 

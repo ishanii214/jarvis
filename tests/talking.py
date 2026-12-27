@@ -27,7 +27,7 @@ OUT, IN, FRAME = 22_050, 16_000, 1280
 VOICE = "voice000000000000003"
 # K18: group H runs a second time with "en" here.
 LANGUAGES = os.environ.get("JARVIS_TEST_LANGUAGES", "both")
-CHOSEN = {"voice_id": VOICE, "voice_name": "Arthur", "languages": LANGUAGES}
+CHOSEN = {"voice_id": VOICE, "voice_name": "Arthur", "language": LANGUAGES}
 IN_ENGLISH = "" if LANGUAGES == "en" else " and in English only"          # what the notice about an outage says besides
 CALL = "Hey Jarvis"             # what hear() makes the marked frame of
 CHIME = round(0.14 * OUT)
@@ -78,8 +78,16 @@ class Detector:
 
 
 class WakeWord:
+    """Like the real one, it is still a little sure in the frame after the name. Over Jarvis's own voice, that counts too."""
+
+    def __init__(self) -> None:
+        self._has_heard = False
+
     def predict(self, frame: np.ndarray, *_: Any, **__: Any) -> dict[str, float]:
-        return {"hey_jarvis": 0.99 if tuple(frame[:2]) == (32767, -32768) else 0.0}
+        # What takes Jarvis's own voice out of the sound also changes this mark a little.
+        first, second = frame[:2].tolist()
+        had_heard, self._has_heard = self._has_heard, first > 20_000 and second < -20_000
+        return {"hey_jarvis": 0.99 if self._has_heard else 0.2 if had_heard else 0.0}
 
     def reset(self) -> None: ...
 

@@ -21,19 +21,19 @@ class WithService(Bench):
         self.stops, self.busy, self.counting, self.requests = 0, False, False, 0
         self.hears: list[str] = []
         self.service = VoiceService(SimpleNamespace(voice_url="http://127.0.0.1:1"),
-                                    SimpleNamespace(languages="both", voice_model="m", voice_service="auto", voice_id="v", voice_name="n"),
+                                    SimpleNamespace(language="both", voice_model="m", voice_service="auto", voice_id="v", voice_name="n"),
                                     save=lambda values: None, emit=self.events.append, on_change=lambda: None)
-        self.service._asker = SimpleNamespace(understand=self._understand, listen_modestly=lambda: False)
+        self.service._asker = SimpleNamespace(understand=self._understand, record=lambda *what: None, listen_modestly=lambda: False)
         options = {} if language is None else {"language": language}
         self.voice = Voice(microphone=self.ear, models=self.parts, speaker=self.mouth, wake_threshold=0.3,
-                           send_text=lambda text, english_only=False: self.sent.append(text), answer_card=lambda number, choice: self.answers.append((number, choice)),
+                           send_text=lambda text, **facts: self.sent.append(text), answer_card=lambda number, choice: self.answers.append((number, choice)),
                            stop_everything=self._stop, busy=lambda: self.busy, emit=self.events.append,
                            on_state=lambda part, value: self.states.append((part, value)), service=self.service, **options)
         self.voice.start()
         self.voice.set_mic(True)
         wait_until(lambda: self.ear.waiting, 5, "the first read")
 
-    def _understand(self, samples: Any, token: Any) -> Transcript:
+    def _understand(self, samples: Any, token: Any, *more: Any) -> Transcript:
         self.requests += 1
         text = self.hears.pop(0) if self.hears else ""
         return Transcript(text=text, mean=-0.1 if text else None, lowest=-0.1 if text else None, language="en")

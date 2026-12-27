@@ -15,10 +15,16 @@ from typing import TYPE_CHECKING, Any
 import psutil
 
 from jarvis import log
+from jarvis.desk.rounds import Round
+from jarvis.browser.window import BrowserWindow
 from jarvis.ui.bridge import PageApi, PageSender, build_page, make_post
+from jarvis.ui.strip import Strip
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.app import App
+    from jarvis.browser.downloads import Downloads
     from jarvis.events import Event
     from jarvis.paths import Environment
     from jarvis.single import SingleInstance
@@ -30,7 +36,7 @@ APP_ID = "Jarvis.Desktop"
 WIDTH, HEIGHT = 1120, 740
 SMALLEST = (780, 560)
 SCREEN_EDGE = 12
-BACKGROUND = "#060B12"
+BACKGROUND = "#02040A"
 # What is left of the browser's menu for the right mouse button. Reload, for one, would lose the conversation.
 EDITING = ("undo", "redo", "cut", "copy", "paste", "selectAll")
 
@@ -45,10 +51,16 @@ PAGE_SECONDS = 20
 MOST_DEATHS = 4
 DEATHS_WITHIN = 600
 
+# How often it is looked at whether other windows hide this one, and at how many places of it
+BEHIND_EVERY = 1.0
+COLUMNS, ROWS = 6, 5
+
 SPI_GETWORKAREA = 0x30
 NORMAL_DPI = 96
+WPF_RESTORETOMAXIMIZED = 0x2
 SW_SHOWNOACTIVATE = 4
 SW_RESTORE = 9
+GA_ROOT = 2
 FLASHW_TRAY = 0x2
 FLASHW_TIMERNOFG = 0xC
 DARK_TITLE_BAR = 20
@@ -113,11 +125,13 @@ class _Window:
         self._is_closing = False
         self._failure: Exception | None = None
         self._deaths: deque[float] = deque(maxlen=MOST_DEATHS)
+        self._is_behind = False
+        self._behind_round = Round("behind", BEHIND_EVERY, self._notice_others, lambda: self._sender.is_ready)
         self._sender = PageSender(lambda script: self._window.run_js(script))
         width, height = _fitting_size()
         self._window = webview.create_window(
             TITLE,
-            html=build_page(),
+            html=build_page(app.desk.look),
             js_api=PageApi(make_post(app, self._sender)),
             width=width,
             height=height,
@@ -126,10 +140,17 @@ class _Window:
             text_select=True,
             hidden=env.hidden,
         )
+        app.desk.turn_full_screen = self._turn_full_screen
+        app.desk.minimise_window = self._minimise
+        app.desk.close_window = self._window.destroy
+        self._own_browsers = app.use_browser(self._make_own_browser)
         self._window.events.before_show += self._prepare
+        self._window.events.shown += self._come_back_large
         self._window.events.closing += self._begin_closing
         app.bus.subscribe(self._sender.push)
         app.bus.subscribe(self._watch)
+        if not env.hidden:
+            app.bus.subscribe(Strip(app.stop_everything, self.come_to_front, lambda: app.desk.look).push)
 
     def run(self) -> None:
         """Returns when the window has closed."""
@@ -142,12 +163,27 @@ class _Window:
         if self._browser:
             with contextlib.suppress(psutil.Error):
                 self._browser.kill()
+        for browser in self._own_browsers:
+            browser.end()
         if self._failure:
             raise self._failure
+
+    def _make_own_browser(self, name: str, downloads: Downloads) -> BrowserWindow:
+        """A window that Jarvis works in by itself, or shows something in. It opens when it is needed."""
+        folder = self._env.paths.data / "browser"
+        return BrowserWindow(self._post, folder, name, downloads, self._app.open_link, is_hidden=self._env.hidden)
+
+    def _post(self, do: Callable[[], None]) -> None:
+        """Runs it soon on the window's own thread."""
+        from System import Action
+
+        self._window.native.BeginInvoke(Action(do))
 
     def _start_app(self) -> None:
         """The page comes first. While the brain and the voice load as well, it needs seconds longer."""
         self._app.start(load=False)
+        if not self._env.hidden:
+            self._behind_round.start()
         if self._sender.wait_for_page():
             self._app.load()
 
@@ -164,17 +200,61 @@ class _Window:
         user.SetForegroundWindow(self._hwnd)
         return True
 
+    def _turn_full_screen(self, on: bool | None) -> bool:
+        """Into full screen or out of it, with None from the one to the other. Gives back which of the two it is now."""
+        from System import Action
+
+        form = self._window.native
+        if on != _is_full_screen(form):
+            form.Invoke(Action(self._change_full_screen))
+        return _is_full_screen(form)
+
+    def _minimise(self) -> None:
+        from System import Action
+
+        form = self._window.native
+        form.BeginInvoke(Action(lambda: _set_state(form, "Minimized")))
+
+    def _notice_others(self) -> None:
+        """Behind other windows the page rests, as it does when it is minimised. Nobody would see what moves in it."""
+        is_behind = _is_behind_others(self._hwnd)
+        if is_behind != self._is_behind:
+            self._is_behind = is_behind
+            self._sender.push({"type": "behind", "on": is_behind})
+
+    def _come_back_large(self) -> None:
+        # After a start out of the owner's way. The desk needs the whole screen once they come to it.
+        if self._minimized and not self._env.hidden:
+            _restore_to_full_size(self._hwnd)
+
     # What follows runs on the window's own thread, up to _begin_closing().
+
+    def _change_full_screen(self) -> None:
+        """pywebview has this too, but afterwards its window has lost the size it had before it was maximised."""
+        form: Any = self._window.native
+        states, borders = type(form.WindowState), type(form.FormBorderStyle)
+        border = borders.Sizable if _is_full_screen(form) else getattr(borders, "None")
+        # Windows works out anew how large a window may get only when that window becomes maximised.
+        form.WindowState = states.Normal
+        form.FormBorderStyle = border
+        form.WindowState = states.Maximized
 
     def _prepare(self) -> None:
         form: Any = self._window.native
         self._hwnd = form.Handle.ToInt64()
-        _paint_title_bar(self._hwnd)
+        paint_title_bar(self._hwnd)
         form.webview.CoreWebView2InitializationCompleted += self._browser_started
         form.webview.NavigationStarting += self._page_changes
+        # pywebview's own switches for these don't work: until the window is shown, Windows takes the state back.
         if self._minimized:
-            # pywebview's own switch for it doesn't work: until the window is shown, Windows takes the state back.
+            if self._app.desk.is_full_screen:
+                # Then it covers the whole screen as soon as the owner brings it up.
+                form.FormBorderStyle = getattr(type(form.FormBorderStyle), "None")
             form.WindowState = type(form.WindowState).Minimized
+        elif not self._env.hidden:
+            form.WindowState = type(form.WindowState).Maximized
+            if self._app.desk.is_full_screen:
+                self._change_full_screen()
 
     def _browser_started(self, sender: Any, args: Any) -> None:
         if args.IsSuccess:
@@ -183,8 +263,24 @@ class _Window:
             browser.Settings.AreDefaultContextMenusEnabled = True
             browser.ContextMenuRequested += _keep_editing
             browser.ProcessFailed += self._process_ended
+            form = self._window.native
+            if _is_minimised(form) and not self._env.hidden:
+                # The browser notices when its window is minimised, but not when it begins like that. Hidden, the page rests.
+                sender.Visible = False
+                form.Resize += self._resized
         elif not self._is_closing:
             self._close_because(WindowProblem(str(args.InitializationException)))
+
+    def _resized(self, sender: Any, args: Any) -> None:
+        from System import Action
+
+        form = self._window.native
+        if not form.webview.Visible and not _is_minimised(form):
+            # Not at once: while Windows is telling the window its new size, the browser can't be called.
+            form.BeginInvoke(Action(self._show_page))
+
+    def _show_page(self) -> None:
+        self._window.native.webview.Visible = True
 
     def _page_changes(self, sender: Any, args: Any) -> None:
         """Lets in Jarvis's own page, which comes first, and no other. pywebview would give any page the functions of
@@ -211,7 +307,7 @@ class _Window:
             return
         self._sender.page_gone()
         self._has_page = False
-        self._window.load_html(build_page())
+        self._window.load_html(build_page(self._app.desk.look))
         threading.Thread(target=self._wait_for_new_page, name="new-page", daemon=True).start()
 
     def _close_because(self, failure: Exception) -> None:
@@ -222,6 +318,7 @@ class _Window:
     def _begin_closing(self) -> None:
         # Whoever closes the window at once also interrupts the browser's start. That is no failure.
         self._is_closing = True
+        self._behind_round.stop()
         self._sender.stop()
         self._app.begin_stop()
 
@@ -239,10 +336,39 @@ class _Window:
         call_attention(self._hwnd, show=kind == "card" or not self._app.will_be_heard)
 
 
+def _is_full_screen(form: Any) -> bool:
+    # A window without a border that is maximised covers the taskbar too.
+    return str(form.FormBorderStyle) == "None"
+
+
+def _set_state(form: Any, state: str) -> None:
+    form.WindowState = getattr(type(form.WindowState), state)
+
+
+def _is_minimised(form: Any) -> bool:
+    return str(form.WindowState) == "Minimized"
+
+
 def _is_in_front(hwnd: int) -> bool:
     user = _user32()
     # When there is no other window that could take its place, a minimised one stays the foreground window.
     return user.GetForegroundWindow() == hwnd and not user.IsIconic(hwnd)
+
+
+def _is_behind_others(hwnd: int) -> bool:
+    """Whether other windows hide all of it. A narrow rest that still shows may be missed."""
+    user = _user32()
+    if user.GetForegroundWindow() == hwnd or user.IsIconic(hwnd):
+        return False
+    area = wintypes.RECT()
+    user.GetWindowRect(hwnd, ctypes.byref(area))
+    for row in range(ROWS):
+        for column in range(COLUMNS):
+            x = area.left + (area.right - area.left) * (2 * column + 1) // (2 * COLUMNS)
+            y = area.top + (area.bottom - area.top) * (2 * row + 1) // (2 * ROWS)
+            if user.GetAncestor(user.WindowFromPoint(wintypes.POINT(x, y)), GA_ROOT) == hwnd:
+                return False
+    return True
 
 
 def _keep_editing(sender: Any, args: Any) -> None:
@@ -265,13 +391,38 @@ class _Flash(ctypes.Structure):
     ]
 
 
+class _Placement(ctypes.Structure):
+    _fields_ = [
+        ("size", wintypes.UINT),
+        ("flags", wintypes.UINT),
+        ("command", wintypes.UINT),
+        ("minimised_at", wintypes.POINT),
+        ("maximised_at", wintypes.POINT),
+        ("normal", wintypes.RECT),
+    ]
+
+
+def _restore_to_full_size(hwnd: int) -> None:
+    """A minimised window fills the screen when the owner brings it back, as if it had done so before."""
+    user = _user32()
+    placement = _Placement(ctypes.sizeof(_Placement))
+    if user.GetWindowPlacement(hwnd, ctypes.byref(placement)) and user.IsIconic(hwnd):
+        placement.flags |= WPF_RESTORETOMAXIMIZED
+        user.SetWindowPlacement(hwnd, ctypes.byref(placement))
+
+
 def _user32() -> ctypes.WinDLL:
     user = ctypes.WinDLL("user32")
     for name in ("IsIconic", "SetForegroundWindow"):
         getattr(user, name).argtypes = [wintypes.HWND]
     user.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
     user.FlashWindowEx.argtypes = [ctypes.POINTER(_Flash)]
-    user.GetForegroundWindow.restype = wintypes.HWND
+    user.GetForegroundWindow.restype = user.WindowFromPoint.restype = user.GetAncestor.restype = wintypes.HWND
+    user.WindowFromPoint.argtypes = [wintypes.POINT]
+    user.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
+    user.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+    for name in ("GetWindowPlacement", "SetWindowPlacement"):
+        getattr(user, name).argtypes = [wintypes.HWND, ctypes.POINTER(_Placement)]
     return user
 
 
@@ -290,7 +441,7 @@ def _fitting_size() -> tuple[int, int]:
     return max(SMALLEST[0], min(WIDTH, free_width)), max(SMALLEST[1], min(HEIGHT, free_height))
 
 
-def _paint_title_bar(hwnd: int) -> None:
+def paint_title_bar(hwnd: int) -> None:
     """Gives the title bar the colours of the page. An older Windows ignores what it doesn't know."""
     window_manager = ctypes.WinDLL("dwmapi")
     window_manager.DwmSetWindowAttribute.argtypes = [
@@ -301,8 +452,8 @@ def _paint_title_bar(hwnd: int) -> None:
     ]
     for attribute, value in (
         (DARK_TITLE_BAR, 1),
-        (CAPTION_COLOUR, 0x120B06),
-        (CAPTION_TEXT_COLOUR, 0xBAA993),
+        (CAPTION_COLOUR, 0x0A0402),
+        (CAPTION_TEXT_COLOUR, 0xE0D3C6),
     ):
         setting = ctypes.c_int(value)
         window_manager.DwmSetWindowAttribute(hwnd, attribute, ctypes.byref(setting), ctypes.sizeof(setting))

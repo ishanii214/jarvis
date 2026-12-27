@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import threading
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from jarvis import log
 from jarvis.brain.problems import TEXTS
 from jarvis.cancel import Cancelled, CancelToken
+from jarvis.jobs import Job
 from jarvis.key import ELEVENLABS, KeyProblem, clean_voice_key, read_env, restore_env, save_key
 from jarvis.store import SaveError
+from jarvis.tongues import TONGUES
 from jarvis.voice.elevenlabs import ElevenLabs, ServiceProblem
 from jarvis.voice.problems import about_sample
 
@@ -18,12 +19,21 @@ if TYPE_CHECKING:
     import numpy as np
 
     from jarvis.events import Event
+    from jarvis.language import LastLanguage
     from jarvis.paths import Environment
     from jarvis.voice.choice import Candidate
     from jarvis.voice.service import VoiceService
     from jarvis.voice.speech import Speaker
 
 MOST_ROWS = 8
+
+LISTENS_FOR = {
+    "auto": "Talk in any language. Jarvis answers in the one you use.",
+    "both": "Jarvis now listens for Hindi and English.",
+    "en": "Jarvis now listens for English only.",
+}
+LISTENS_FOR_ONE = "Jarvis now listens for {name}, and for English."
+NEXT_TO = " ElevenLabs has no voice for {name} itself, so it uses the one for {base}."
 
 GETTING_VOICES = "Getting your voices..."
 ONE_MOMENT = "One moment..."
@@ -54,49 +64,27 @@ KEY_REFUSED = {
 }
 
 
-class _Job:
-    """Something that takes a while. A new one ends the one before, waits for its end and then begins."""
-
-    def __init__(
-        self, work: Callable[[CancelToken], None], before: _Job | None, on_error: Callable[[CancelToken], None]
-    ) -> None:
-        self.token = CancelToken()
-        self._work = work
-        self._before = before
-        self._on_error = on_error
-        self._thread = threading.Thread(target=self._run, name="voice-panel", daemon=True)
-
-    def start(self) -> None:
-        if self._before:
-            self._before.token.cancel()
-        self._thread.start()
-
-    def _run(self) -> None:
-        if self._before:
-            self._before._thread.join()
-            self._before = None
-        try:
-            self._work(self.token)
-        except Cancelled:
-            pass
-        except Exception:
-            log.error("voice-panel")
-            self._on_error(self.token)
-
-
 class VoicePanel:
     """The page shows what the last event says, and gives the owner's clicks to the methods below."""
 
     def __init__(
-        self, env: Environment, service: VoiceService, speaker: Speaker, emit: Callable[[Event], None]
+        self,
+        env: Environment,
+        service: VoiceService,
+        speaker: Speaker,
+        emit: Callable[[Event], None],
+        language: LastLanguage,
+        save_values: Callable[[dict[str, Any]], None],
     ) -> None:
+        self._language = language
+        self._save_values = save_values
         self._url = env.voice_url
         self._paths = env.paths
         self._service = service
         self._speaker = speaker
         self._emit = emit
         self._lock = threading.Lock()
-        self._job: _Job | None = None
+        self._job: Job | None = None
         self._is_open = False
         self._is_saving = False
         self._message, self._kind = "", "info"
@@ -152,6 +140,13 @@ class VoicePanel:
         if voice:
             self._start(lambda token: self._use(voice, SPEAKS_AS.format(name=voice.name), "ok", token))
 
+    def choose_language(self, choice: str) -> None:
+        """Counts at once, also for what is being said at this moment."""
+        self._language.choose(choice)
+        self._save_values({"language": choice})
+        self._samples = {}
+        self._show(_about_language(choice), "ok")
+
     def use_built_in(self) -> None:
         message = BUILT_IN + (BOTH_IN_ENGLISH if self._service.knows_hindi else "")
         self._start(lambda token: self._use(None, message, "info", token))
@@ -171,7 +166,9 @@ class VoicePanel:
 
     def _start(self, work: Callable[[CancelToken], None]) -> None:
         with self._lock:
-            self._job = _Job(work, self._job, lambda token: self._show(TEXTS["internal"], "error", token))
+            self._job = Job(
+                "voice-panel", work, self._job, lambda token: self._show(TEXTS["internal"], "error", token)
+            )
             self._job.start()
 
     # The jobs
@@ -284,4 +281,26 @@ class VoicePanel:
             "kind": self._kind,
             "voices": [{"id": voice.id, "name": voice.name, "about": voice.about} for voice in self._rows],
             "chosen": in_use.id if in_use else "",
+            "language": "both" if self._language.choice == "hi" else self._language.choice,  # that row stands for both
+            "languages": LANGUAGE_ROWS,
         }
+
+
+def _about_language(choice: str) -> str:
+    if choice in LISTENS_FOR:
+        return LISTENS_FOR[choice]
+    tongue = TONGUES[choice]
+    about = LISTENS_FOR_ONE.format(name=tongue.name)
+    return about + NEXT_TO.format(name=tongue.name, base=TONGUES[tongue.base].name) if tongue.base else about
+
+
+# What the page offers, below a heading for each group. "hi" alone would leave English out, so it isn't offered.
+LANGUAGE_ROWS = [
+    {"group": "", "id": "auto", "name": "Any language (Jarvis finds out)"},
+    *(
+        {"group": tongue.group, "id": "both", "name": "Hindi and English"}
+        if code == "hi"
+        else {"group": tongue.group, "id": code, "name": f"{tongue.name} – {tongue.own}" if code != "en" else "English only"}
+        for code, tongue in sorted(TONGUES.items(), key=lambda entry: entry[1].group)
+    ),
+]

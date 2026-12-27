@@ -1,4 +1,7 @@
-"""Moving, renaming and deleting files and folders. The owner is asked once for all of them, and nothing is replaced."""
+"""Moving, renaming and deleting files and folders. Nothing is replaced, and what is deleted goes to the Recycle Bin.
+
+The owner is asked once for all of them, unless they have just ordered it themselves.
+"""
 
 from __future__ import annotations
 
@@ -11,12 +14,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypedDict
 
 from jarvis import lines
+from jarvis.brain.tool import tool
 from jarvis.errors import ToolFailed
 from jarvis.pc.base import PcProblem
 from jarvis.pc.windows import why_not_recycle
 from jarvis.safety.approvals import Block, make_card
-from jarvis.safety.files import Landmarks, Target, is_inside, judge_delete, judge_move, resolve
-from jarvis.safety.levels import Level, strictest
+from jarvis.safety.files import MANY, RENAME_UNKNOWN, Landmarks, Target, is_inside, judge_delete, judge_move, resolve
+from jarvis.safety.levels import ALLOWED, strictest
+from jarvis.safety.orders import is_named
 from jarvis.tools.paths import (
     check_again,
     count,
@@ -35,6 +40,8 @@ if TYPE_CHECKING:
     from jarvis.tools.registry import Services
 
 MOST_ITEMS = 100
+# With more the owner is asked, whatever they have ordered.
+MOST_MOVED, MOST_DELETED = 60, 25
 MAY_COPY = 0x2
 
 
@@ -67,9 +74,7 @@ class _NewName:
 
 
 def tools(s: Services) -> list[Any]:
-    from anthropic import beta_tool
-
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def move_files(moves: list[Move]) -> str:
         """Move files or folders into other folders, which are made if they don't exist. Nothing is ever replaced: if a name is already taken, nothing is moved. Put everything that belongs together in one call, also when it goes into different folders, so that the owner is asked once.
 
@@ -85,7 +90,8 @@ def tools(s: Services) -> list[Any]:
             for path in move["paths"]:
                 source = meant[path] = resolve(path, marks)
                 trips.append(_Trip(source, resolve(str(folder.path / source.path.name), marks), folder))
-        ruling = not_blocked(strictest(*(judge_move(trip.source, trip.place, marks) for trip in trips)))
+        judged = [judge_move(trip.source, trip.place, marks) for trip in trips]
+        ruling = not_blocked(strictest(*judged, MANY if len(trips) > MOST_MOVED else ALLOWED))
         folders = {trip.folder.path: trip.folder for trip in trips}
         for trip in trips:
             must_exist(trip.source)
@@ -138,7 +144,7 @@ def tools(s: Services) -> list[Any]:
             done += f"\nBut these are still in their old place too, because Windows wouldn't remove them: {_names(left)}."
         return done
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def rename_files(renames: list[Rename]) -> str:
         """Give files or folders new names. They stay where they are. Nothing is ever replaced: if a name is already taken, nothing is renamed. Put everything that belongs together in one call, so that the owner is asked once.
 
@@ -155,7 +161,8 @@ def tools(s: Services) -> list[Any]:
                 raise ToolFailed("new_name must be a name only, without a folder.")
             source = meant[rename["path"]] = resolve(rename["path"], marks)
             changes.append(_NewName(source, resolve(str(source.path.parent / name), marks), name))
-        ruling = not_blocked(strictest(*(judge_move(change.source, change.place, marks) for change in changes)))
+        judged = [judge_move(change.source, change.place, marks) for change in changes]
+        ruling = not_blocked(strictest(*judged, MANY if len(changes) > MOST_MOVED else ALLOWED))
         for change in changes:
             must_exist(change.source)
         _check_new_names(changes)
@@ -170,8 +177,9 @@ def tools(s: Services) -> list[Any]:
             question = lines.RENAME_SEVERAL.filled(n=len(changes))
             renamed = [f"{names[change.source.path]} → {change.name}" for change in changes]
             blocks = [Block("New names", "text", "\n".join(renamed))]
-        if ruling.level == Level.ASK_CLICK:
+        if ruling == RENAME_UNKNOWN:
             rows.append(("Warning", ruling.reason))
+            question = lines.RENAME_KIND
         s.require(
             ruling,
             lambda level: make_card(
@@ -190,7 +198,7 @@ def tools(s: Services) -> list[Any]:
         _do_all("rename", [(path, path.parent / change.name) for path, change in zip(paths, changes)], s.token)
         return "\n".join(f"Renamed {path.name} to {change.name}." for path, change in zip(paths, changes))
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def delete_files(paths: list[str]) -> str:
         """Move files or folders to the Recycle Bin, where the owner can get them back. Put everything that belongs together in one call, so that the owner is asked once.
 
@@ -201,7 +209,8 @@ def tools(s: Services) -> list[Any]:
         _check_number(paths)
         meant = {path: resolve(path, marks) for path in paths}
         targets = list(dict.fromkeys(meant.values()))
-        ruling = not_blocked(strictest(*(judge_delete(target, marks) for target in targets)))
+        judged = [judge_delete(target, marks, is_named=is_named(target.path.name, s.said())) for target in targets]
+        ruling = not_blocked(strictest(*judged, MANY if len(targets) > MOST_DELETED else ALLOWED))
         for target in targets:
             must_exist(target)
         for target in targets:
@@ -212,7 +221,10 @@ def tools(s: Services) -> list[Any]:
         folders = [target.path for target in targets if target.is_folder]
         if folders:
             rows.append(("Folders", _what_is_in(folders, s.token)))
-        question = lines.DELETE_SEVERAL.filled(n=len(items)) if len(items) > 1 else lines.DELETE_ONE
+        if len(items) > 1:
+            question = lines.DELETE_SEVERAL.filled(n=len(items))
+        else:
+            question = lines.DELETE_FOLDER.filled(name=items[0].name) if folders else lines.DELETE_ONE
         s.require(
             ruling,
             lambda level: make_card(

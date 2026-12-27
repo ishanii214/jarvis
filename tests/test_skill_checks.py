@@ -16,7 +16,7 @@ from jarvis.errors import ToolFailed
 from jarvis.skills.checks import check_code, check_plan, check_tests
 from jarvis.skills.library import Library, SkillInput, convert
 
-Plan = constant("Plan")
+Plan = constant("Plan", "jarvis.skills")
 FOLDER = SkillInput("folder", "string", "The folder")
 PACKAGES = ["requests", "bs4", "openpyxl", "pypdf", "docx", "PIL", "psutil", "numpy", "pycaw", "comtypes", "send2trash"]
 

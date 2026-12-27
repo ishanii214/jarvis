@@ -105,6 +105,8 @@ def recording(file: Path) -> np.ndarray:
 class Tape:
     """A microphone that hands out sound as fast as the engine takes it."""
 
+    stored = 0
+
     def __init__(self, *sounds: np.ndarray) -> None:
         self.sounds = list(sounds)
         self.at, self.taken, self.over = 0, 0, False
@@ -785,18 +787,15 @@ def test_e07_the_wake_word_alone_never_agrees(talk: Callable[..., Talk], studio:
     assert [s for _, s in Turn(j.events.all[mark:]).steps] == ["stopped"]
 
 
-def test_e08_a_card_that_needs_a_click(talk: Callable[..., Talk], studio: Studio) -> None:
+def test_e08_a_script_takes_a_spoken_yes(talk: Callable[..., Talk], studio: Studio) -> None:
     j = talk().ready()
     mark = open_card(j, 'call run_powershell {"script": "Get-Date", "purpose": "x"}')
-    j.events.wait(lambda: j.hint == "Read the card, then click.", 20, "the hint")
-    wait_until(lambda: len(output(j)) > OUT, 20)
-    time.sleep(4)
-    before = len(output(j))
-    assert "i need you to check something on screen and click" in " ".join(studio.words(output(j)))
+    j.events.wait(lambda: j.hint == SAY, 20, "the hint")
+    assert "run a small script" in " ".join(studio.words(output(j)))
     j.hear(studio.say("Hey Jarvis."), 1.5, studio.say("Yes."))
-    studio.wait_for("needs a click", j, 15, before)
-    assert j.events.find("card_close", mark) is None and j.state == "approval"
+    j.events.until("card_close", mark, 20)
     j.rest()
+    assert [s for _, s in Turn(j.events.all[mark:]).steps] == ["done"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1089,14 +1088,14 @@ def test_e11_the_mic_button(talk: Callable[..., Talk], studio: Studio) -> None:
     j.events.until("mic", mark, 2, state="off")
     j.events.wait(lambda: j.state == "idle", 5, "idle")
     time.sleep(3)
-    assert j.events.find("user", mark) is None and j.calls == [] and j.hint == "The mic is off. Type below."
+    assert j.events.find("user", mark) is None and j.calls == [] and j.hint == "The mic is off. Click the ring to talk, or type below."
     assert json.loads(j.paths.settings_file.read_text())["mic_on"] is False
     j.close()
     again = talk()
     again.events.wait(lambda: again.state == "idle", 60, "idle")
     again.hear(studio.say("Hey Jarvis, what time is it?"))
     time.sleep(5)
-    assert again.events.find("mic", state="on") is None and again.calls == [] and again.hint == "The mic is off. Type below."
+    assert again.events.find("mic", state="on") is None and again.calls == [] and again.hint == "The mic is off. Click the ring to talk, or type below."
     mark = len(again.events)
     again.app.set_mic(True)
     again.events.until("mic", mark, 10, state="on")

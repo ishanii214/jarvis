@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import psutil
 
 from jarvis import lines, status
+from jarvis.brain.tool import tool
 from jarvis.errors import ToolFailed
 from jarvis.power import SECONDS
 from jarvis.reminders import spelled_out
@@ -25,7 +26,7 @@ PROGRAMS_LISTED = 5
 
 MOST_MINUTES = 1440
 
-ENDS_WORK = Ruling(Level.ASK, "This ends everything that is open on the PC.")
+ENDS_WORK = "This ends everything that is open on the PC."
 POWER = {
     # action: (title, yes button, told to Claude as "The PC will ...")
     "shut_down": ("Shut down the PC?", "Yes, shut down", "shut down"),
@@ -35,9 +36,7 @@ POWER = {
 
 
 def tools(s: Services) -> list[Any]:
-    from anthropic import beta_tool
-
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def system_info() -> str:
         """Get the state of the PC: battery, processor and memory use, free disk space, how long it has been on, which apps have open windows, and the programs that use the most memory and the most of the processor."""
         level = status.battery()
@@ -56,7 +55,7 @@ def tools(s: Services) -> list[Any]:
         ]
         return "\n".join(lines)
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def volume(action: Literal["get", "set", "up", "down", "mute", "unmute"], percent: int = 10) -> str:
         """Read or change the sound volume of the PC.
 
@@ -76,7 +75,7 @@ def tools(s: Services) -> list[Any]:
         now, muted = s.pc.volume()
         return f"Volume is {now} percent{', muted' if muted else ''}."
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def brightness(action: Literal["get", "set", "up", "down"], percent: int = 10) -> str:
         """Read or change the brightness of the PC's built-in screen.
 
@@ -93,7 +92,7 @@ def tools(s: Services) -> list[Any]:
             now = _brightness(s)
         return f"Brightness is {now} percent."
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def media_key(action: Literal["play_pause", "next", "previous", "stop"]) -> str:
         """Press a media key on the keyboard. It controls whichever app is playing music or video, and can't tell whether anything was playing.
 
@@ -104,16 +103,16 @@ def tools(s: Services) -> list[Any]:
         s.pc.media_key(action)
         return f"Pressed {action}."
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def lock_screen() -> str:
         """Lock the PC, so that the owner has to sign in to Windows again to use it."""
         s.token.check()
         s.pc.lock()
         return "The PC is locked."
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def power(action: Literal["shut_down", "restart", "sleep", "cancel"], minutes: int = 0) -> str:
-        """Shut down, restart or put the PC to sleep, at once or later. The owner is asked first, and before it happens a 30 second countdown runs that they can stop.
+        """Shut down, restart or put the PC to sleep, at once or later. Before it happens a 30 second countdown runs that the owner can stop.
 
         The result comes back when the countdown starts or the time is set, so tell the owner what is going to happen and finish your reply. Use cancel to stop a countdown or one that is set for later.
 
@@ -135,7 +134,7 @@ def tools(s: Services) -> list[Any]:
             when = lines.AFTER_COUNTDOWN
         question = lines.POWER[action].filled(when=when)
         s.require(
-            ENDS_WORK,
+            Ruling(Level.ASK, ENDS_WORK, order=action),
             lambda level: make_card(
                 tool="power",
                 level=level,

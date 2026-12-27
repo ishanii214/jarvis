@@ -16,7 +16,9 @@ MB = 1024 * 1024
 SMALLER = os.environ.get("SMALLER_LIMITS", "2560 4096").split()          # in MB, for the tests of the limits themselves
 ONE_PROCESS, ALL_TOGETHER = min(2560, int(SMALLER[0])) * MB, min(4096, int(SMALLER[1])) * MB
 ENOUGH = 0.9                # Near the limit nothing is certain to work any more, so a run ends itself a little earlier and says what it was doing.
-MINUTES = 10                # for one test, unless its mark `minutes` says otherwise
+# On a PC that is busy with other things everything takes longer, also what is right. TEST_PATIENCE=3 gives every wait and every limit three times as long.
+PATIENCE = max(1.0, float(os.environ.get("TEST_PATIENCE") or 1))
+MINUTES = 10 * PATIENCE     # for one test, unless its mark `minutes` says otherwise
 
 # Whisper sets 1 GB aside and NumPy 0.2 GB that they never use, unless they are told not to. Neither gets slower by it. They read this when they are imported.
 SPARING = {"CT2_PACKED_GEMM": "0", "OPENBLAS_NUM_THREADS": "1"}

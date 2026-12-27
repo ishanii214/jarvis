@@ -173,6 +173,9 @@ class RecordingSpeaker:
     def set_on(self, on: bool) -> None:
         self.on = on
 
+    def get_ready(self) -> None:
+        pass
+
     def hush(self) -> None:
         self.log.append((time.monotonic(), "hush", ""))
 
@@ -201,7 +204,7 @@ class SilentVoice:
     def set_mic(self, on: bool) -> None:
         self.log.append(("set_mic", on))
 
-    def request_finished(self, follow_up: bool) -> None:
+    def request_finished(self, follow_up: bool, has_asked: bool = False) -> None:
         self.log.append(("request_finished", follow_up))
 
     def card_opened(self, card: Any) -> None:
@@ -244,10 +247,12 @@ class NoModels:
 class Jarvis:
     """An App in a data folder of its own, with the fake Claude, a dry run and files for sound.
 
-    voice: "recorded" puts the stand-ins above in place of the speech parts, "real" keeps them, "none" is the app of --text."""
+    voice: "recorded" puts the stand-ins above in place of the speech parts, "real" keeps them, "none" is the app of --text.
+    at_once: small commands are carried out without Claude, as in the real app. Most tests are about what Claude does with them.
+    takes_orders: what the owner has ordered themselves is done without a question, as in the real app. Most tests are about the questions."""
 
     def __init__(self, base: Path, fake: FakeClaude, patch: pytest.MonkeyPatch, *, voice: str = "recorded", key: str | None = "", settings: Any = None,
-                 start: bool = True, more: dict[str, str] | None = None) -> None:
+                 start: bool = True, more: dict[str, str] | None = None, at_once: bool = False, takes_orders: bool = False) -> None:
         self.fake = fake
         self.root = base / "root"
         self.audio_in, self.audio_out = base / "in.wav", base / "out.wav"
@@ -270,7 +275,7 @@ class Jarvis:
         if voice == "recorded":
             self._stand_ins(patch)
         from jarvis.app import App
-        self.app = App(self.env, window=voice != "none")
+        self.app = App(self.env, window=voice != "none", at_once=at_once, takes_orders=takes_orders)
         self.app.bus.subscribe(self._got)
         self.stopped = False
         if start:
@@ -397,9 +402,8 @@ class StubTools:
         self.tools = tools
         self.ran: list[str] = []
 
-    def schemas(self, web: bool) -> list[dict[str, Any]]:
-        own = [{"name": name, "description": "A tool for a test.", "input_schema": {"type": "object", "properties": {}}} for name in self.tools]
-        return own + ([{"type": "web_search_20260318", "name": "web_search", "max_uses": 8}] if web else [])
+    def schemas(self) -> list[dict[str, Any]]:
+        return [{"name": name, "description": "A tool for a test.", "input_schema": {"type": "object", "properties": {}}} for name in self.tools]
 
     def label(self, name: str, args: Any) -> tuple[str, str]:
         return "Trying something", name
@@ -417,16 +421,18 @@ class LoneBrain:
     """A Brain with a real client, a real SpeechFeed and the fake Claude, and nothing else of the app."""
 
     def __init__(self, fake: FakeClaude, tools: Any, *, max_calls: int = 40, now: Callable[[], datetime] | None = None) -> None:
-        from jarvis.brain.client import ClaudeClient
+        from jarvis.brain.claude.client import ClaudeClient
         from jarvis.brain.cost import Meter
         from jarvis.brain.loop import Brain
+        from jarvis.modelchoice import ModelChoice
         from jarvis.settings import Settings
         from jarvis.voice.text import SpeechFeed
         self.fake, self.tools = fake, tools
         self.events, self.said, self.ended = Events(), [], []
         self.said_at: list[float] = []
         self.meter = Meter()
-        self.brain = Brain(settings=Settings("claude-opus-5-6", "medium", 0.5, 95, True, True), make_system=lambda: "You are Jarvis.", meter=self.meter,
+        settings = Settings("claude-opus-5-6", "medium", 0.5, 95, True, True)
+        self.brain = Brain(settings=settings, choice=ModelChoice(settings, lambda changes: None), make_system=lambda: "You are Jarvis.", meter=self.meter,
                            speech=SpeechFeed(self._say), emit=self.events.add, now=now or (lambda: datetime.now().astimezone()),
                            on_finished=self._finished, max_calls=max_calls)
         self.brain.set_tools(tools)

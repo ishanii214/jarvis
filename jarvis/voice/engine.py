@@ -11,6 +11,7 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -18,19 +19,21 @@ import numpy as np
 from jarvis import log
 from jarvis.cancel import Cancelled, CancelToken
 from jarvis.language import language_now, letters_of
-from jarvis.lines import NEEDS_CLICK, NOT_HEARD, ONLY_ENGLISH, PC_STAYS_ON, YES_OR_NO, Line, say_line
-from jarvis.safety.levels import Level
-from jarvis.voice.devices import NO_MICROPHONE, DeviceProblem
-from jarvis.voice.level import LevelMeter, level_of
+from jarvis.lines import NOT_HEARD, ONLY_ENGLISH, PC_STAYS_ON, YES_OR_NO, Line, say_line
+from jarvis.voice.ahead import Ahead
+from jarvis.voice.devices import FRAME_SECONDS, HEARD_RATE, NO_MICROPHONE, DeviceProblem
+from jarvis.voice.level import SILENCE, LevelMeter, Tones
 from jarvis.voice.service import Heard
 from jarvis.voice.text import (
     NAMES,
+    adds_nothing,
     after_name,
     is_dont_stop,
     is_hindi,
     is_spoken_stop,
     is_stop,
     names_what_to_stop,
+    sounds_finished,
     strip_wake_words,
     yes_or_no,
 )
@@ -41,6 +44,7 @@ if TYPE_CHECKING:
     from jarvis.safety.approvals import Card
     from jarvis.voice.devices import Microphone
     from jarvis.voice.echo import OwnVoice
+    from jarvis.voice.level import Sound
     from jarvis.voice.models import Models
     from jarvis.voice.service import VoiceService
     from jarvis.voice.speech import Speaker
@@ -48,9 +52,11 @@ if TYPE_CHECKING:
 # After its own name has been said, it may still be heard in the room for so many seconds.
 OWN_NAME_ECHO = 1.0
 FRAMES_BETWEEN_HITS = 12
-# While Jarvis speaks, its voice covers part of the owner's, although most of it is taken out.
-SHARE_WHILE_SPEAKING = 2 / 3
-LOWEST_THRESHOLD = 0.1
+# While Jarvis speaks, its voice covers part of the owner's, although most of it is taken out, and now and then a piece of
+# it looks like the name for a moment. The owner's call does so for longer. So then the last four scores are added up, and
+# together they have to be this many times the threshold.
+SCORES_WHILE_SPEAKING = 4
+TIMES_WHILE_SPEAKING = 3.5
 
 # The numbers below that aren't said to be something else count frames of 80 ms.
 SPEECH_SCORE = 0.5
@@ -60,7 +66,13 @@ NOBODY_SPEAKS = 75
 MOST_FOLLOW_UPS = 5
 # There is a card to read first.
 NOBODY_ANSWERS = 188
+# After such a pause ElevenLabs gets to work, in case that was all.
+SHORT_PAUSE = 3
+# The owner has finished after this one. If the words are there by then, a shorter one is enough when nothing is missing
+# from them, and otherwise the owner gets time to think.
 END_OF_SPEECH = 11
+AFTER_ALL_WORDS = 5
+WHILE_THINKING = 19
 LONGEST_WINDOW = 250
 LEAST_SPEECH = 2
 ENOUGH_SPEECH = 4
@@ -70,16 +82,21 @@ ONLY_WAKE_WORD = 3
 # Enough for the whole name. Of half a name Whisper makes other words.
 KEPT_BEFORE_HIT = 14
 # What was heard before that is mostly Jarvis's own voice. But when little was said, it may hold half of a "stop".
-KEPT_OVER_OWN_VOICE = 3
+KEPT_OVER_OWN_VOICE = 4
 LITTLE_SPEECH = 15
 KEPT_BEFORE_SPEECH = 6
+# Whoever takes a breath in the middle of a request is still heard for so long after its first part has been sent.
+GOES_ON = 20
+# How often in a row Jarvis listens again by itself, after saying that it didn't catch something
+MOST_MISSES = 2
 SKIPPED_AT_CARD = 6
 
-# How certain Whisper has to be of the words, from 0 downwards, for a yes, and while the owner talks in Hindi. With
-# sounds that mean nothing, it writes one word over and over.
+# How certain Whisper has to be of the words, from 0 downwards, for a yes, while the owner talks in Hindi, and after a
+# hit over Jarvis's own voice. With sounds that mean nothing, it writes one word over and over.
 LEAST_UNDERSTOOD = -1.0
 LEAST_SURE = -0.7
 LEAST_ENGLISH = -0.7
+LEAST_OVER_OWN_VOICE = -0.5
 MOST_REPETITION = 2.4
 MOST_WORD_PARTS = 128
 QUIET_SECONDS = 0.3
@@ -88,6 +105,8 @@ SILENT_MICROPHONE = 3.0
 FIRST_PAUSE = 3.0
 LONGEST_PAUSE = 60.0
 READ_SECONDS = 0.05
+# How strong the strongest tone has to be, of 100, before the window shows what is only in the room
+LEAST_IN_ROOM = 30
 
 MICROPHONE_STOPPED = (
     "The microphone has stopped working. Check that it's plugged in, then try again. Typing works."
@@ -106,6 +125,10 @@ class _Window:
     cut_in: Jarvis was speaking when it was called.
     before: what was heard right before the recording, if Jarvis was speaking then.
     is_finished: the owner has clicked to say so, instead of waiting for the pause.
+    goes_on: the owner has begun to speak again right after a request, which is on its way already.
+    is_again: Jarvis hasn't understood the last words and has said so.
+    is_asked: Jarvis has asked something, and the owner may have to think about it.
+    ahead: ElevenLabs hears it already, since the first word.
     """
 
     kind: str
@@ -119,6 +142,10 @@ class _Window:
     speech: int = 0
     quiet: int = 0
     is_finished: bool = False
+    goes_on: bool = False
+    is_again: bool = False
+    is_asked: bool = False
+    ahead: Ahead | None = None
 
     @property
     def is_for_countdown(self) -> bool:
@@ -130,7 +157,19 @@ class _Window:
 
     def start_again(self) -> None:
         """Forgets what was heard, but not how long this has been going on."""
+        self.forget_ahead()
         self.frames, self.before, self.speech, self.quiet, self.is_finished = [], [], 0, 0, False
+
+    @property
+    def begins_with_name(self) -> bool:
+        """For a hit in it: what seemed to be the rest of a request, or a second try, was the owner, who has called
+        Jarvis again."""
+        return (self.goes_on or self.is_again) and self.speech <= KEPT_BEFORE_HIT
+
+    def forget_ahead(self) -> None:
+        if self.ahead:
+            self.ahead.forget()
+        self.ahead = None
 
 
 NOTHING = Heard("", is_clear=False, is_sure=False)
@@ -166,21 +205,29 @@ class Voice:
         self._on_state = on_state
         self._service = service
         self._language = language
-        # Of the last recording that ElevenLabs has got
+        # Of the recording that ElevenLabs is getting, or has got last
         self._asking = CancelToken()
         self.on_only_english: Callable[[], None] = lambda: None
-        # What is announced waits until the first is true. If the second isn't true any more by then, it is dropped.
+        # What is announced waits until the first two are true. If the third isn't true any more by then, it is dropped.
         self.may_announce: Callable[[], bool] = lambda: not busy()
+        self.knows_voice: Callable[[], bool] = lambda: True
         self.still_holds: Callable[[str], bool] = lambda text: True
         # In the last seconds before the PC shuts down, the owner can stop that without saying the name first.
         self.counts_down: Callable[[], bool] = lambda: False
         self.on_owner_speaks: Callable[[bool], None] = lambda speaks: None
+        # The owner is about to ask for something.
+        self.on_called: Callable[[], None] = lambda: None
         # Takes Jarvis's own voice out of what the microphone hears. Here only its report is of interest.
         self.own_voice: OwnVoice | None = None
         self._was_speaking = False
         self._owner_speaks = False
         self._has_explained = False
-        self._meter = LevelMeter(lambda level: emit({"type": "level", "value": level}))
+        # The window moves with what the owner says, and a little with whatever else can be heard, so that they see that
+        # Jarvis has ears before they have called it.
+        self._tones = Tones(HEARD_RATE, has_noise=True)
+        self._sound = SILENCE
+        self._meter = LevelMeter(lambda sound: emit(level_event(sound)))
+        self._room = LevelMeter(lambda sound: emit({"type": "room", "bands": sound.bands}))
         self._messages: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self._is_stopping = False
         self.threads = (threading.Thread(target=self._run, name="voice", daemon=True),)
@@ -201,14 +248,21 @@ class Voice:
         # The wake word
         self._recent: deque[np.ndarray] = deque(maxlen=KEPT_BEFORE_HIT + 1)
         self._since_hit = FRAMES_BETWEEN_HITS
+        self._scores: deque[float] = deque(maxlen=SCORES_WHILE_SPEAKING)
         self._own_name_until = 0.0
 
         # Windows. _next is the kind of the one that opens when it has been quiet for a moment.
         self._listening = ""
         self._window: _Window | None = None
+        self._ended_at = float("-inf")
         self._to_skip = 0
         self._next = ""
         self._follow_ups = 0
+        self._has_asked = False
+        self._misses = 0
+        # How long the owner may still go on with what has been sent, and whether there was speech in the last frames
+        self._tail = 0
+        self._tail_speech: deque[bool] = deque(maxlen=2 * LEAST_SPEECH)
         self._quiet_since: float | None = None
         self._card: Card | None = None
         self._has_asked_again = False
@@ -229,8 +283,9 @@ class Voice:
         if not on:
             self._asking.cancel()
 
-    def request_finished(self, follow_up: bool) -> None:
-        self._messages.put(lambda: self._plan_follow_up(follow_up))
+    def request_finished(self, follow_up: bool, has_asked: bool = False) -> None:
+        """has_asked: the reply ends in a question to the owner."""
+        self._messages.put(lambda: self._plan_follow_up(follow_up, has_asked))
 
     def card_opened(self, card: Card) -> None:
         self._messages.put(lambda: self._take_card(card))
@@ -246,10 +301,8 @@ class Voice:
     def talk(self) -> None:
         """Listens as after "Hey Jarvis", also when the microphone is switched off. While the owner is speaking, it means
         that they have finished."""
-        is_open = self._window is not None and self._listening != "hearing"
-        # Nothing that was said before is meant for Jarvis, unless it was listening already.
-        old = 0 if is_open else self._microphone.stored
-        self._messages.put(lambda: self._listen_now(old))
+        asked_at = time.monotonic()
+        self._messages.put(lambda: self._listen_now(asked_at))
 
     def stop_listening(self) -> None:
         self._messages.put(self._stop_listening)
@@ -285,8 +338,8 @@ class Voice:
         else:
             self._take_messages(READ_SECONDS)
         self._use_quiet_moment()
-        # An answer that wasn't understood gets another window.
-        self._opens_once = self._opens_once and (self._window is not None or self._next == "answer")
+        # What wasn't understood gets another window.
+        self._opens_once = self._opens_once and (self._window is not None or bool(self._next))
         self._report_own_voice()
         # This comes last, so that a stop has had its effect before anybody hears that the owner has finished.
         owner_speaks = self._window is not None and self._window.hears_owner
@@ -315,10 +368,12 @@ class Voice:
         self._mic_has_failed = self._mic_was_reopened = False
         self._look_after_mic()
 
-    def _plan_follow_up(self, follow_up: bool) -> None:
+    def _plan_follow_up(self, follow_up: bool, has_asked: bool) -> None:
         if self._next != "answer":
-            goes_on = follow_up and self._wants_mic and not self._busy() and self._follow_ups < MOST_FOLLOW_UPS
-            self._follow_ups += goes_on
+            may_go_on = has_asked or self._follow_ups < MOST_FOLLOW_UPS
+            goes_on = follow_up and self._wants_mic and not self._busy() and may_go_on
+            self._follow_ups += goes_on and not has_asked
+            self._has_asked = goes_on and has_asked
             self._next = "follow_up" if goes_on else ""
         self._quiet_since = None
 
@@ -326,8 +381,8 @@ class Voice:
         """A window that is open already goes on. What is said in it belongs to the time before the card."""
         self._card = card
         self._has_asked_again = False
-        self._to_skip = 0
-        self._next = "answer" if card.level == Level.ASK else ""
+        self._to_skip = self._tail = 0
+        self._next = "answer"
         self._quiet_since = None
 
     def _drop_card(self) -> None:
@@ -337,13 +392,16 @@ class Voice:
         if self._window and self._window.card:
             self._close_window(owner_spoke=False)
 
-    def _listen_now(self, old: int) -> None:
-        """old: so many of the frames that nobody has taken yet are from before the owner has asked for this."""
+    def _listen_now(self, asked_at: float) -> None:
         window = self._window
-        if window and not window.needed and window.speech >= ENOUGH_SPEECH and self._listening != "hearing":
+        is_open = window is not None and self._listening != "hearing"
+        if window and is_open and not window.needed and window.speech >= ENOUGH_SPEECH:
             window.is_finished = True
             return
-        self._follow_ups = 0
+        if window and not is_open and asked_at < self._ended_at:
+            # Jarvis has noticed the pause itself just after that.
+            return
+        self._follow_ups = self._misses = 0
         self._next = ""
         self._to_skip = 0
         if not self._mic_is_open:
@@ -355,12 +413,15 @@ class Voice:
                 self._emit({"type": "hint", "text": STILL_LOADING})
             self._opens_once = False
             return
-        self._stored_frames(old)
+        if not is_open:
+            # Nothing that was said before is meant for Jarvis.
+            since = int((time.monotonic() - asked_at) / FRAME_SECONDS)
+            self._stored_frames(self._microphone.stored - since)
+        self.on_called()
+        self._speaker.get_ready()
         self._speaker.hush()
         self._speaker.chime()
-        # On a busy PC this comes late. The time for the owner's words begins when they see that Jarvis listens.
-        late = self._microphone.stored
-        self._open_window(_Window("answer" if self._card else "wake", self._card, length=-late))
+        self._open_window(_Window("answer" if self._card else "wake", self._card))
 
     def _stored_frames(self, count: int) -> list[np.ndarray]:
         """Those that the engine hasn't got round to yet."""
@@ -369,7 +430,7 @@ class Voice:
 
     def _stop_listening(self) -> None:
         self._next = ""
-        self._to_skip = 0
+        self._to_skip = self._tail = 0
         self._close_window(owner_spoke=False)
 
     # The microphone
@@ -385,7 +446,7 @@ class Voice:
             state = self._wanted_mic_state()
         elif state != "on" and self._mic_is_open:
             self._close_mic()
-            self._to_skip = 0
+            self._to_skip = self._tail = 0
             self._next = ""
             self._close_window(owner_spoke=False)
         # What the owner sees is their own switch.
@@ -424,6 +485,8 @@ class Voice:
             self._mic_is_open = False
             self._microphone.close()
         self._recent.clear()
+        self._scores.clear()
+        self._room.rest()
 
     def _brings_sound(self) -> bool:
         """Tries a microphone that was gone. A headset comes back, and after a night the devices need a while. The owner
@@ -458,8 +521,10 @@ class Voice:
         self._last_frame = now
         self._mic_was_reopened = False
         self._recent.append(frame)
+        self._sound = self._tones.hear(frame)
+        self._show_room()
         is_hit = self._hears_wake_word(frame, now)
-        if is_hit and self._window and self._window.is_for_countdown:
+        if is_hit and self._window and (self._window.is_for_countdown or self._window.begins_with_name):
             self._close_window(owner_spoke=False)
         if self._window:
             self._record(self._window, frame)
@@ -470,7 +535,30 @@ class Voice:
                 self._open_window(_Window("answer", self._card))
         elif is_hit:
             self._since_hit = 0
+            self.on_called()
+            self._speaker.get_ready()
             self._follow_wake_word()
+        elif self._tail:
+            self._listen_on(frame)
+
+    def _show_room(self) -> None:
+        is_heard = max(max(tones) for tones in self._sound.bands) >= LEAST_IN_ROOM
+        if is_heard and not self._window and not self._speaker.speaking:
+            self._room.show(self._sound)
+        else:
+            self._room.rest()
+
+    def _listen_on(self, frame: np.ndarray) -> None:
+        """A request has just been sent, and perhaps its owner has only taken a breath. Over Jarvis's own voice nobody
+        could tell, so this ends as soon as it can be heard."""
+        self._tail -= 1
+        if self._speaker.current:
+            self._tail = 0
+            return
+        self._tail_speech.append(self._is_speech(frame))
+        if sum(self._tail_speech) >= LEAST_SPEECH:
+            kept = list(self._recent)[-KEPT_BEFORE_SPEECH:]
+            self._open_window(_Window("follow_up", goes_on=True, frames=kept, speech=LEAST_SPEECH))
 
     def _revive_mic(self) -> None:
         """No sound at all, not even silence, means that the microphone is gone or that the PC has slept."""
@@ -486,17 +574,18 @@ class Voice:
     def _hears_wake_word(self, frame: np.ndarray, now: float) -> bool:
         """Every frame goes through the model, whatever is going on, because it needs to hear without gaps."""
         score = max(self._models.wake.predict(frame).values())
+        self._scores.append(score)
         self._since_hit += 1
         threshold = self._threshold
         if self._speaker.speaking:
-            threshold = max(LOWEST_THRESHOLD, threshold * SHARE_WHILE_SPEAKING)
+            score, threshold = sum(self._scores), threshold * TIMES_WHILE_SPEAKING
             current = self._speaker.current.lower()
             if any(name in current for name in NAMES):
                 self._own_name_until = now + OWN_NAME_ECHO
         return score >= threshold and self._since_hit >= FRAMES_BETWEEN_HITS and now >= self._own_name_until
 
     def _follow_wake_word(self) -> None:
-        self._follow_ups = 0
+        self._follow_ups = self._misses = 0
         was_speaking = self._speaker.speaking
         if self._card:
             # What is left of "Hey Jarvis" can sound like a yes, so nothing of it may get into the window.
@@ -529,7 +618,7 @@ class Voice:
         if self._means_stop(window, heard):
             self._close_window(owner_spoke=True)
             self._stop_everything()
-        elif counts_down and (window.has_name or yes_or_no(heard.words) == "no"):
+        elif counts_down and (window.has_name or yes_or_no(heard.words, self._now) == "no"):
             self._use_command(window, heard)
         else:
             self._chime_and_listen(window)
@@ -547,7 +636,7 @@ class Voice:
         if self._speaker.speaking:
             self._quiet_since = None
             return
-        if self._reminders and not self._card and self.may_announce():
+        if self._can_announce():
             while self._reminders:
                 line = self._reminders.popleft()
                 if self._speaker.on and self.still_holds(line[0]):
@@ -566,23 +655,36 @@ class Voice:
         self._quiet_since = self._quiet_since or now
         if now - self._quiet_since >= QUIET_SECONDS:
             kind, self._next = self._next, ""
-            self._open_window(_Window(kind, self._card))
+            goes_on = kind == "follow_up"
+            asked, self._has_asked = goes_on and self._has_asked, False
+            self._open_window(_Window(kind, self._card, is_again=goes_on and self._misses > 0, is_asked=asked))
+
+    def _can_announce(self) -> bool:
+        return bool(self._reminders) and not self._card and self.may_announce() and self.knows_voice()
 
     def _waits_for_stop(self) -> bool:
         return self.counts_down() and not self._card and self.may_announce()
 
     def _open_window(self, window: _Window) -> None:
+        if self._window:
+            self._window.forget_ahead()
         self._window = window
+        self._tail = 0
+        # On a busy PC the engine is behind. The owner's time begins when they see that Jarvis listens.
+        window.length = -self._microphone.stored
         self._quiet_since = None
         self._speaker.pause(True)
         self._models.vad.reset_states()
         for frame in window.frames:
             self._is_speech(frame)
+        if window.needed or window.goes_on:
+            self._hear_ahead(window, is_speech=True)
         self._show(window.kind)
 
     def _close_window(self, owner_spoke: bool) -> None:
         """What was held back while the window was open is let go, or dropped if the owner has said something."""
         if self._window:
+            self._window.forget_ahead()
             self._window = None
             if owner_spoke:
                 self._speaker.hush()
@@ -604,18 +706,20 @@ class Voice:
         say, unless the owner is speaking."""
         if not self.counts_down():
             return True
-        return not window.hears_owner and (bool(self._reminders) or not self._waits_for_stop())
+        return not window.hears_owner and (self._can_announce() or not self._waits_for_stop())
 
     def _record(self, window: _Window, frame: np.ndarray) -> None:
         if window.is_for_countdown and self._has_had_its_time(window):
             self._close_window(owner_spoke=False)
             return
-        self._meter.show(level_of(frame))
+        self._meter.show(self._sound)
         is_speech = self._is_speech(frame)
         window.frames.append(frame)
         window.length += 1
         window.speech += is_speech
         window.quiet = 0 if is_speech else window.quiet + 1
+        if window.ahead or (window.speech >= LEAST_SPEECH and not window.is_for_countdown):
+            self._hear_ahead(window, is_speech)
         if window.needed:
             if window.speech >= window.needed:
                 window.needed = 0
@@ -625,19 +729,45 @@ class Voice:
             del window.frames[:-KEPT_BEFORE_SPEECH]
             if window.is_for_countdown:
                 window.length = 0
-            elif window.length >= (NOBODY_ANSWERS if window.kind == "answer" else NOBODY_SPEAKS):
+            elif window.length >= (NOBODY_ANSWERS if window.kind == "answer" or window.is_asked else NOBODY_SPEAKS):
                 self._end_unused(window)
-        elif window.is_finished or window.quiet >= END_OF_SPEECH or window.length >= LONGEST_WINDOW:
-            if window.is_finished:
+        elif window.is_finished or window.length >= LONGEST_WINDOW or window.quiet >= self._patience(window):
+            if window.is_finished and (rest := self._stored_frames(self._microphone.stored)):
                 # On a busy PC the last words may still be waiting.
-                window.frames += self._stored_frames(self._microphone.stored)
+                window.frames += rest
+                if window.ahead:
+                    window.ahead.take(window.frames, goes_on=True)
             self._end_speech(window)
+
+    def _hear_ahead(self, window: _Window, is_speech: bool) -> None:
+        """Sends the sound on while it is being recorded. It begins once somebody has called Jarvis or says something."""
+        if not window.ahead:
+            if not self._service_can_hear():
+                return
+            is_answer = window.kind == "answer"
+            record = partial(self._service.record, is_answer=True) if is_answer else self._service.record
+            window.ahead = Ahead(record)
+            self._asking = window.ahead.token
+        window.ahead.take(window.frames, is_speech)
+        if window.quiet == SHORT_PAUSE:
+            window.ahead.pause()
+
+    def _patience(self, window: _Window) -> int:
+        """How many quiet frames in a row it takes until the owner has finished."""
+        text = window.ahead.text if window.ahead else None
+        if not text:
+            return END_OF_SPEECH
+        words = _words_of(text, window.has_name)
+        if window.kind == "answer":
+            return AFTER_ALL_WORDS if is_stop(words, self._now) or yes_or_no(words, self._now) != "unclear" else END_OF_SPEECH
+        return AFTER_ALL_WORDS if sounds_finished(words) else WHILE_THINKING
 
     def _end_speech(self, window: _Window) -> None:
         """The owner has stopped talking, or has talked for as long as a window lasts."""
         is_answer = window.kind == "answer"
         if window.speech >= (LEAST_SPEECH if is_answer or window.has_name or self.counts_down() else ENOUGH_SPEECH):
             self._meter.rest()
+            self._ended_at = time.monotonic()
             self._show("hearing")
             heard = self._transcribe(window)
             if self._window is not window:
@@ -658,6 +788,9 @@ class Voice:
                 self._stop_everything()
                 return
         # A click or a cough
+        if window.goes_on:
+            self._close_window(owner_spoke=False)
+            return
         window.start_again()
         if window.length >= LONGEST_WINDOW:
             self._end_unused(window)
@@ -681,7 +814,7 @@ class Voice:
         # Only whoever has called Jarvis has surely said something.
         has_spoken = window.kind == "wake" and window.speech >= ENOUGH_SPEECH
         if heard and (not heard.is_english or window.kind == "follow_up"):
-            if not heard.is_clear and has_spoken:
+            if has_spoken and not any(letter.isalnum() for letter in heard.text):
                 self._service.missed()
             return heard
         if (heard and heard.is_clear) or not self._waits_for_whisper(window):
@@ -693,15 +826,21 @@ class Voice:
             self._service.missed()
         return replace(second, is_sure=False)
 
+    @property
+    def _now(self) -> str:
+        """The language that the owner used last."""
+        return language_now(self._language)
+
     def _ask_service(self, window: _Window) -> Heard | None:
         """None: Whisper has to do it. After a stop, nobody does, because the window is closed."""
-        self._asking = token = CancelToken()
+        self._asking = token = window.ahead.token if window.ahead else CancelToken()
         # Whoever stops the listening leaves a message first. So either it is here by now, or they find this token.
         self._take_messages()
         if self._window is not window:
             return None
         try:
-            heard = self._service.hear(np.concatenate(window.frames), token)
+            ahead = window.ahead.whole() if window.ahead else None
+            heard = self._service.hear(np.concatenate(window.frames), token, ahead, window.kind == "answer")
         except Cancelled:
             self._close_window(owner_spoke=False)
             return None
@@ -711,7 +850,7 @@ class Voice:
         log.event("voice", window=window.kind, speech=window.speech)
         heard = replace(heard, words=_words_of(heard.text, window.has_name))
         if heard.is_clear and self._language:
-            self._language.follow(heard.words)
+            self._language.follow(heard.words, heard.language)
         return heard
 
     def _waits_for_whisper(self, window: _Window) -> bool:
@@ -752,9 +891,9 @@ class Voice:
         is_clear = has_words and certainty >= LEAST_UNDERSTOOD and repetition <= MOST_REPETITION
         words = _words_of(text, has_name)
         # Whisper knows only English, and writes other languages down as words that nobody has said. Where it finds
-        # Hindi, or isn't quite sure while the owner talks in Hindi, it has heard something else.
+        # Hindi, or isn't quite sure while the owner talks in another language, it has heard something else.
         is_from_hindi = is_clear and (
-            is_hindi(words) or (language_now(self._language) == "hi" and certainty < LEAST_ENGLISH)
+            is_hindi(words) or (self._now != "en" and certainty < LEAST_ENGLISH)
         )
         log.event(
             "voice",
@@ -768,14 +907,14 @@ class Voice:
         )
         self._take_messages()
         is_sure = is_clear and certainty >= LEAST_SURE
-        return Heard(text, is_clear, is_sure, words, by="whisper", is_from_hindi=is_from_hindi)
+        return Heard(text, is_clear, is_sure, words, "whisper", is_from_hindi=is_from_hindi, certainty=certainty)
 
     # Words that Whisper has made of Hindi don't count. Only a stop or a no does nevertheless, because it does no harm.
 
     def _means_stop(self, window: _Window, heard: Heard) -> bool:
         """After a hit there may be words in front of it, as in "HRS stop". But "bus stop" is a request when Jarvis has
         nothing to do, and so is "gaana band karo", unless it can mean the countdown."""
-        if is_stop(heard.words):
+        if is_stop(heard.words, self._now):
             return True
         if window.kind != "wake" or not self._has_work(window) or not is_spoken_stop(heard.words):
             return False
@@ -787,7 +926,10 @@ class Voice:
     def _use_command(self, window: _Window, heard: Heard) -> None:
         words = heard.words
         is_understood = heard.is_clear and not heard.is_from_hindi
-        if heard.is_clear and not words:
+        if window.goes_on and (not is_understood or adds_nothing(words)):
+            # What was sent before stands, and so does what Jarvis has to say to it.
+            self._close_window(owner_spoke=False)
+        elif heard.is_clear and not words:
             self._chime_and_listen(window)
         elif self._means_stop(window, heard):
             self._close_window(owner_spoke=True)
@@ -795,7 +937,7 @@ class Voice:
         elif window.kind != "follow_up" and self.counts_down():
             self._close_window(owner_spoke=True)
             # A shutdown that nobody wanted can cost work. One that didn't happen costs nothing.
-            if not is_understood or yes_or_no(words) == "no":
+            if not is_understood or yes_or_no(words, self._now) == "no":
                 self._stop_everything()
             if is_understood:
                 self._send(heard)
@@ -803,25 +945,41 @@ class Voice:
                 self._apologize(PC_STAYS_ON, window, was_understood=False)
         elif heard.is_clear and is_dont_stop(words) and self._has_work(window):
             self._close_window(owner_spoke=False)
+        elif not heard.is_from_hindi and _may_have_been_a_stop(window, heard):
+            self._chime_and_listen(window)
         else:
             self._close_window(owner_spoke=True)
             if is_understood:
-                self._send(heard)
-            elif window.kind != "follow_up":
+                self._send(heard, window.goes_on)
+                self._listen_for_more()
+            elif window.kind != "follow_up" or (window.is_again and window.speech >= REAL_SPEECH):
                 self._apologize(NOT_HEARD, window, was_understood=False)
+                self._listen_again()
 
-    def _send(self, heard: Heard) -> None:
+    def _listen_for_more(self) -> None:
+        # While the words were being worked out, the microphone went on.
+        self._tail = GOES_ON + self._microphone.stored
+        self._tail_speech.clear()
+
+    def _listen_again(self) -> None:
+        """So that the owner needn't say the name once more. If it is only noise, that ends by itself."""
+        self._misses += 1
+        if self._misses <= MOST_MISSES and not self._card:
+            self._next = "follow_up"
+
+    def _send(self, heard: Heard, goes_on: bool = False) -> None:
+        self._misses = 0
+        facts = {"goes_on": True} if goes_on else {}
         if heard.by == "whisper" and self._language:
             # Claude has to know that these may be Hindi words in disguise.
-            self._send_text(heard.words, english_only=True)
-        else:
-            self._send_text(heard.words)
+            facts["english_only"] = True
+        self._send_text(heard.words, **facts)
 
     def _use_overheard(self, window: _Window, heard: Heard) -> None:
         """For the countdown. Nobody has called Jarvis, so without the name only a stop or a no is meant for it."""
         if heard.is_clear and heard.words != heard.text:
             self._use_command(window, heard)
-        elif heard.is_clear and (is_stop(heard.words) or yes_or_no(heard.words) == "no"):
+        elif heard.is_clear and (is_stop(heard.words, self._now) or yes_or_no(heard.words, self._now) == "no"):
             self._close_window(owner_spoke=True)
             self._stop_everything()
         else:
@@ -829,21 +987,18 @@ class Voice:
 
     def _use_answer(self, window: _Window, heard: Heard) -> None:
         words = heard.words
-        meaning = yes_or_no(words) if heard.is_clear else "unclear"
+        meaning = yes_or_no(words, self._now) if heard.is_clear else "unclear"
         is_understood = heard.is_clear and (meaning == "no" or not heard.is_from_hindi)
         is_sure = is_understood and window.speech >= ENOUGH_SPEECH and heard.is_sure
         self._close_window(owner_spoke=True)
         if heard.is_clear and not words:
             return
-        if heard.is_clear and is_stop(words):
+        if heard.is_clear and is_stop(words, self._now):
             self._stop_everything()
         elif meaning == "no":
             self._answer_card(window.card.id, "no")
         elif meaning == "yes" and is_sure:
-            if window.card.level == Level.ASK_CLICK:
-                self._say(NEEDS_CLICK)
-            else:
-                self._answer_card(window.card.id, "yes")
+            self._answer_card(window.card.id, "yes")
         elif not self._has_asked_again:
             self._has_asked_again = True
             self._apologize(YES_OR_NO, window, is_understood)
@@ -867,6 +1022,17 @@ class Voice:
         else:
             # The window is in English. A second hint would take the place of the first.
             self._emit({"type": "hint", "text": " ".join(line.en for line in lines)})
+
+
+def level_event(sound: Sound) -> Event:
+    return {"type": "level", "value": sound.level, "bands": sound.bands}
+
+
+def _may_have_been_a_stop(window: _Window, heard: Heard) -> bool:
+    """Over Jarvis's own voice a "stop" can come out as something else, and then Whisper isn't sure of it. Sent to
+    Claude, that would begin a request that nobody has made. By now Jarvis is silent, so the owner can say it again."""
+    is_short = window.speech <= LITTLE_SPEECH
+    return bool(window.before) and is_short and heard.certainty < LEAST_OVER_OWN_VOICE
 
 
 def _words_of(text: str, has_name: bool) -> str:

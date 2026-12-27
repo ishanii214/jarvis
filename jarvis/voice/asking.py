@@ -8,14 +8,15 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal
 
 from jarvis.cancel import Cancelled
-from jarvis.language import language_of
+from jarvis.language import language_to_say
+from jarvis.tongues import ALL_VOICES_MODEL, FAST_VOICE
 from jarvis.voice.elevenlabs import ServiceProblem, hearing_limit, speaking_limit
 
 if TYPE_CHECKING:
     import numpy as np
 
     from jarvis.cancel import CancelToken
-    from jarvis.voice.elevenlabs import ElevenLabs, Transcript
+    from jarvis.voice.elevenlabs import ElevenLabs, Recording, Transcript
 
 PAUSE_BEFORE_REPEAT = 0.3
 # These may be over in a moment. After the others, only another request can help.
@@ -34,23 +35,28 @@ class _Way:
 class Asker:
     """Remembers which way of asking has worked, so that only one sentence has to find out."""
 
-    def __init__(self, link: ElevenLabs, model: str, on_lost_model: Callable[[], None]) -> None:
+    def __init__(self, link: ElevenLabs, model: str, on_lost_model: Callable[[str], None]) -> None:
         self.link = link
         self._model = model
         self._on_lost_model = on_lost_model
         self._way = _Way()
+        # For the languages that the model above doesn't speak, there is a model with ways of its own.
+        self._other_way = _Way()
 
-    def say(self, voice_id: str, text: str, previous: str, token: CancelToken) -> Iterator[np.ndarray]:
-        """Passes on the sound of a text as it arrives. previous: the sentence before it."""
+    def say(self, voice_id: str, text: str, previous: str, token: CancelToken, now: str = "") -> Iterator[np.ndarray]:
+        """Passes on the sound of a text as it arrives. previous: the sentence before it. now: the language of the talk."""
+        language = language_to_say(text, now) or "en"
+        is_other = language not in FAST_VOICE and self._model != ALL_VOICES_MODEL
+        model = ALL_VOICES_MODEL if is_other else self._model
         # The first request may have to load a library. That isn't part of the time a sentence has.
         self.link.prepare()
         tries = _Tries(token)
-        way = first = self._way
+        way = first = self._other_way if is_other else self._way
         while True:
             is_heard = False
-            left = tries.time_left(speaking_limit(way.speaks_whole))
+            left = tries.time_left(speaking_limit(way.speaks_whole, model))
             try:
-                body = self._body(way, text, previous)
+                body = _body(way, model, language, text, previous)
                 for sound in self.link.speak(voice_id, body, way.speaks_whole, token, left):
                     is_heard = True
                     yield sound
@@ -60,18 +66,37 @@ class Asker:
                     raise
                 way = tries.next_way(problem, _simpler_speaking(way, problem))
         if way != first:
-            self._way = replace(self._way, speaking=way.speaking, speaks_whole=way.speaks_whole)
+            changed = {"speaking": way.speaking, "speaks_whole": way.speaks_whole}
+            if is_other:
+                self._other_way = replace(self._other_way, **changed)
+            else:
+                self._way = replace(self._way, **changed)
             if way.speaking == "text" and first.speaking != "text":
-                self._on_lost_model()
+                self._on_lost_model(model)
 
-    def understand(self, samples: np.ndarray, token: CancelToken) -> Transcript:
+    def record(self, token: CancelToken, languages: dict[str, str] | None = None) -> Recording | None:
+        """For a recording that is still being made. None: the form that works now needs all of it first."""
+        return None if self._way.hears_modest else self.link.record(token, languages)
+
+    def understand(
+        self,
+        samples: np.ndarray,
+        token: CancelToken,
+        ahead: Recording | None = None,
+        languages: dict[str, str] | None = None,
+    ) -> Transcript:
+        """ahead: what record() has got of the same recording. Its answer comes sooner, and counts as the first try."""
         self.link.prepare()
         tries = _Tries(token)
         way = self._way
         while True:
             left = tries.time_left(hearing_limit(samples))
             try:
-                transcript = self.link.hear(samples, way.hears_modest, token, left)
+                if ahead:
+                    recording, ahead = ahead, None
+                    transcript = recording.transcript(left)
+                else:
+                    transcript = self.link.hear(samples, way.hears_modest, token, left, languages)
                 break
             except ServiceProblem as problem:
                 way = tries.next_way(problem, _simpler_hearing(way, problem))
@@ -89,18 +114,20 @@ class Asker:
         """Raises the problem if ElevenLabs doesn't want to listen. What it makes of silence doesn't matter."""
         self.link.hear(silence, self._way.hears_modest, token)
 
-    def _body(self, way: _Way, text: str, previous: str) -> dict[str, str]:
-        body = {"text": text}
-        if way.speaking != "text":
-            body["model_id"] = self._model
-        if way.speaking == "full":
-            # Without it, prices and dates are said to come out wrong.
-            body["apply_text_normalization"] = "on"
-            if language_of(text) == "hi":
-                body["language_code"] = "hi"
-            if previous:
-                body["previous_text"] = previous
-        return body
+
+def _body(way: _Way, model: str, language: str, text: str, previous: str) -> dict[str, str]:
+    body = {"text": text}
+    if way.speaking != "text":
+        body["model_id"] = model
+    if way.speaking == "full":
+        # Without it, prices and dates are said to come out wrong.
+        body["apply_text_normalization"] = "on"
+        if language != "en":
+            body["language_code"] = language
+        # The model for all languages turns a request with it down.
+        if previous and model != ALL_VOICES_MODEL:
+            body["previous_text"] = previous
+    return body
 
 
 class _Tries:

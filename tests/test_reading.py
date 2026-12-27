@@ -304,14 +304,21 @@ def test_g05_while_word_has_it_open(real: Reading) -> None:
 # G5b: every word that stands in a file, once and in order
 # ---------------------------------------------------------------------------------------------------------------------
 
-BY = 'w:id="1" w:author="Ann" w:date="2026-12-01T10:00:00Z"'
-GONE = '<w:r><w:delText xml:space="preserve">4 euros</w:delText></w:r>'
+CURVE = "<w:r><w:drawing><a:path><a:moveTo><a:pt/></a:moveTo><a:lnTo><a:pt/></a:lnTo></a:path></w:drawing></w:r>"
 ITEM = '<w:pPr><w:numPr><w:ilvl w:val="0"/><w:numId w:val="{}"/></w:numPr></w:pPr>'
 
 
 def field(does: str, shows: str) -> str:
     begin, middle, end = (f'<w:r><w:fldChar w:fldCharType="{each}"/></w:r>' for each in ("begin", "separate", "end"))
     return f'{begin}<w:r><w:instrText xml:space="preserve"> {does} </w:instrText></w:r>{middle}{run(shows)}{end}'
+
+
+def tracked(kind: str, *inner: str, by: str = "Ann") -> str:
+    """A change as Word keeps it: ins, del, moveFrom or moveTo. What isn't XML yet is ordinary text."""
+    tag = "w:delText" if kind == "del" else "w:t"
+    runs = "".join(i if i.startswith("<") else f'<w:r><{tag} xml:space="preserve">{i}</{tag}></w:r>' for i in inner)
+    who = f' w:author="{by}"' if by else ""
+    return f'<w:{kind} w:id="1"{who} w:date="2026-12-01T10:00:00Z">{runs}</w:{kind}>'
 
 
 def control(inner: str) -> str:
@@ -328,10 +335,23 @@ def box(words: str) -> str:
 
 
 @pytest.mark.parametrize("inner, lines", [
-    pytest.param(para("The price is ", f"<w:ins {BY}>{run('5 euros')}</w:ins>", "."), ["The price is 5 euros."], id="tracked insertion"),
-    pytest.param(para("The price is ", f"<w:del {BY}>{GONE}</w:del>", f"<w:ins {BY}>{run('5 euros')}</w:ins>", "."), ["The price is 5 euros."], id="tracked change"),
-    pytest.param(para("One. ", f"<w:moveFrom {BY}>{run('Moved.')}</w:moveFrom>") + para("Two. ", f"<w:moveTo {BY}>{run('Moved.')}</w:moveTo>"), ["One.", "Two. Moved."],
+    pytest.param(para("The price is ", tracked("ins", "5 euros"), "."), ["The price is [inserted by Ann: 5 euros]."], id="tracked insertion"),
+    pytest.param(para("The price is ", tracked("del", "4 euros"), tracked("ins", "5 euros"), "."), ["The price is [deleted by Ann: 4 euros][inserted by Ann: 5 euros]."],
+                 id="tracked change"),
+    pytest.param(para("One. ", tracked("moveFrom", "Moved.")) + para("Two. ", tracked("moveTo", "Moved.")), ["One. [moved away by Ann: Moved.]", "Two. [moved here by Ann: Moved.]"],
                  id="tracked move"),
+    pytest.param(para("For ", tracked("ins", "24"), '<w:proofErr w:type="spellStart"/>', tracked("ins", " months"), tracked("ins", " or more", by="Ben"), "."),
+                 ["For [inserted by Ann: 24 months][inserted by Ben:  or more]."], id="tracked change in pieces"),
+    pytest.param(para("For ", tracked("ins", "24 months", by=""), "."), ["For [inserted: 24 months]."], id="tracked change by nobody"),
+    pytest.param(para("For ", tracked("ins", "24 ", tracked("del", "long ", by="Ben"), "months"), "."),
+                 ["For [inserted by Ann: 24 ][inserted by Ann, deleted by Ben: long ][inserted by Ann: months]."], id="inserted by one, deleted by another"),
+    pytest.param(para("Pay", tracked("del", "<w:r><w:tab/></w:r>", "at once"), "."), ["Pay[deleted by Ann: \tat once]."], id="deleted tab"),
+    pytest.param(para("Of ", tracked("del", '<w:r><w:delInstrText xml:space="preserve"> DATE </w:delInstrText></w:r>'), "today"), ["Of today"], id="deleted field"),
+    pytest.param(para("One", about=f"<w:pPr><w:rPr>{tracked('ins')}</w:rPr></w:pPr>") + para("Two"), ["One", "Two"], id="inserted line end"),
+    pytest.param(para("Milk", about=ITEM.format(1)) + para(tracked("ins", "Eggs"), about=ITEM.format(1)), ["- Milk", "- [inserted by Ann: Eggs]"], id="inserted item"),
+    pytest.param(table([f"<w:trPr>{tracked('del')}</w:trPr>", cell(para(tracked("del", "Tea"))), cell(para(tracked("del", "2.50")))], [cell("Milk"), cell("1.00")]),
+                 ["[deleted by Ann: Tea]\t[deleted by Ann: 2.50]", "Milk\t1.00"], id="deleted row"),
+    pytest.param(para("A line", CURVE, " and more"), ["A line and more"], id="drawing that says moveTo as well"),
     pytest.param(para("Name: ", field("FORMTEXT", "Ann Example")), ["Name: Ann Example"], id="form field"),
     pytest.param(para("Name: ", control(run("Ann Example")), ", born 1990"), ["Name: Ann Example, born 1990"], id="control in a line"),
     pytest.param(control(para("One line") + para("Another line")) + para("After"), ["One line", "Another line", "After"], id="control round paragraphs"),
@@ -390,6 +410,18 @@ def test_g05b_comments_in_a_word_file(real: Reading) -> None:
     numbers = re.fullmatch(r"The rent is 900 euros\[comment (\d+)\] a month\[comment (\d+)\]\.", text)
     assert numbers and numbers[1] != numbers[2], text
     assert after[-2:] == [f"[comment {numbers[1]}] Ann Example: Too much?", f"[comment {numbers[2]}] Ben: Ask them."]
+
+
+def test_g05b_a_contract_that_came_back(real: Reading) -> None:
+    """What the other side changed is the first question about it, and that has to be answered from the text alone."""
+    term = para("The term is ", tracked("del", "11 months", by="Ben"), tracked("ins", "24 months", by="Ben"), points_at("comment", 0), tracked("del", points_at("footnote", 1), by="Ben"), ".")
+    costs = table([cell("Rent"), cell(para(tracked("del", "900", by="Ben"), tracked("ins", "950", by="Ben"), " euros"))], [cell("Heating"), cell("80 euros")])
+    word(real.paths.documents / "a.docx", term + costs, heads=[tracked("ins", "Draft 2", by="Ben")], notes=["From May on."], comments=[("Ben", "Two years, as we said.")])
+    assert lines_of(real, "a.docx") == [
+        "[header] [inserted by Ben: Draft 2]",
+        "The term is [deleted by Ben: 11 months][inserted by Ben: 24 months][comment 1][deleted by Ben: [note 1]].",
+        "Rent\t[deleted by Ben: 900][inserted by Ben: 950] euros", "Heating\t80 euros",
+        "[note 1] From May on.", "[comment 1] Ben: Two years, as we said."]
 
 
 @pytest.mark.parametrize("which", ["strict", "another name", "docm", "dotx"])

@@ -20,6 +20,7 @@ from devtools import Page, ScriptError
 from fake_claude import FakeClaude
 from fake_elevenlabs import FakeElevenLabs
 from helpers import PROGRAM, command_line, wait_until
+from limits import PATIENCE
 from office import para, word
 from page_tools import METHODS
 from program import PYTHON, PYTHONW, Desktop, Program, family, free_port, switches
@@ -36,7 +37,7 @@ def test_a01_and_a02_ready_and_typing_while_it_loads(program: Callable[..., Prog
     """Cold is the first start after the PC was off, before there is a pack (2.5)."""
     p = program(pack=False, TRIAL_COLD="6") if cold else program()
     page = p.ready()
-    assert time.monotonic() - p.began < 15
+    assert time.monotonic() - p.began < 15 * PATIENCE
     page.run('document.getElementById("input").focus()')
     page.type("say good morning")
     typed, state = page.run('[document.getElementById("input").value, document.body.dataset.state]')
@@ -115,6 +116,46 @@ def test_g05_a_document_and_a_picture(program: Callable[..., Program], fake: Fak
     assert p.close()[0] == 0 and p.left() == [] and p.errors == ""
 
 
+def test_a_file_and_an_earlier_conversation(program: Callable[..., Program], fake: FakeClaude) -> None:
+    """A file gets from the page to Python in pieces of a megabyte. Only the real window shows whether it takes them."""
+    p = program()
+    page = p.ready()
+    p.until_state("idle")
+    page.run("""(() => { const files = new DataTransfer(), box = document.getElementById("files");
+                files.items.add(new File(["The rent is 900 euros. ".repeat(200000)], "lease.txt", {type: "text/plain"}));
+                box.files = files.files; box.dispatchEvent(new Event("change")); })()""")
+    page.wait('document.querySelector("#attached li")?.dataset.state === "ready"', seconds=40)
+    work = p.root / "data" / "work"
+    (kept,) = work.rglob("lease.txt")
+    assert kept.read_bytes() == b"The rent is 900 euros. " * 200_000
+    p.send("say Got it.")
+    page.wait('document.getElementById("log").innerText.trim().endsWith("Got it.")')
+    p.until_state("idle")
+    about, said = asked_last(fake)[-1]["content"][1:]
+    assert "The rent is 900 euros." in about["text"] and said["text"] == "say Got it."
+    page.click("#new")
+    page.wait('!document.getElementById("log").innerText.includes("Got it.")')
+    p.close()
+    again = program()
+    page = again.ready()
+    again.until_state("idle")
+    assert not list(work.rglob("lease.txt")), "the copies are gone"
+    page.key("h", ctrl=True)
+    page.wait('document.querySelector("#talks-list .open")?.checkVisibility()')
+    page.click("#talks-list .open")
+    page.wait('document.getElementById("log").innerText.includes("Got it.") && !document.getElementById("talks-panel").checkVisibility()')
+    again.send("say Still here.")
+    page.wait('document.getElementById("log").innerText.trim().endsWith("Still here.")')
+    assert [m["role"] for m in asked_last(fake)] == ["user", "assistant", "user"]
+    again.until_state("idle")
+    assert again.close()[0] == 0 and again.left() == [] and again.errors == ""
+
+
+def asked_last(fake: FakeClaude) -> list[dict[str, Any]]:
+    """The messages of the owner's last request, not of one that only gets the next one ready."""
+    return [r["body"] for r in fake.requests if r["path"].startswith("/v1/messages") and r["body"].get("max_tokens", 1) > 1][-1]["messages"]
+
+
 # ---------------------------------------------------------------------------------------------------------------------
 # A11: only one at a time
 # ---------------------------------------------------------------------------------------------------------------------
@@ -125,7 +166,7 @@ def test_a11_a_second_start(program: Callable[..., Program]) -> None:
     first.until_state("idle")
     second = program()
     began = time.monotonic()
-    assert second.process.wait(20) == 0 and time.monotonic() - began < 8
+    assert second.process.wait(20 * PATIENCE) == 0 and time.monotonic() - began < 8 * PATIENCE
     first.send("say still here")
     first.page.wait('document.getElementById("log").innerText.trim().endsWith("still here")')
     other = program("two")
@@ -154,6 +195,10 @@ def test_a11_two_starts_at_once(program: Callable[..., Program]) -> None:
 # A12: closing the window
 # ---------------------------------------------------------------------------------------------------------------------
 
+# What the owner asks for themselves is done without a card. This one always has one.
+ASKED_ABOUT = 'call run_powershell {"script": "Get-Date", "purpose": "x"}'
+
+
 @pytest.mark.parametrize("while_", ["idle", "starting", "slow", "headers", "card", "hang", "speaking"])
 def test_a12_closing_the_window(program: Callable[..., Program], fake: FakeClaude, while_: str) -> None:
     p = program()
@@ -167,7 +212,7 @@ def test_a12_closing_the_window(program: Callable[..., Program], fake: FakeClaud
         p.send("play headers")
         fake.wait(lambda: any(r["path"].startswith("/v1/messages") for r in fake.requests))
     elif while_ == "card":
-        p.send("call read_clipboard")
+        p.send(ASKED_ABOUT)
         page.wait('document.getElementById("card").checkVisibility()')
     elif while_ == "hang":
         p.send('call build_skill {"request": "Count words, please. build:hang"}')
@@ -180,7 +225,7 @@ def test_a12_closing_the_window(program: Callable[..., Program], fake: FakeClaud
         p.until_state("speaking")
     code, seconds = p.close()
     assert code == 0, f"exit code {code & 0xFFFFFFFF:#x}"
-    assert seconds < 5
+    assert seconds < 5 * PATIENCE
     assert p.left() == []
 
 
@@ -193,7 +238,7 @@ def test_h23_closing_the_window(program: Callable[..., Program], fake: FakeClaud
     (root / ".env").write_text(f"ANTHROPIC_API_KEY={fake.key}\nELEVENLABS_API_KEY={eleven.key}\n")
     p = program(key=False, JARVIS_ELEVENLABS_URL=eleven.url)
     page = p.ready()
-    page.wait('document.getElementById("voice-name").textContent === "Voice: Arthur"', seconds=90)
+    page.wait('document.getElementById("voice-name").textContent === "Arthur"', seconds=90)
     p.until_state("idle")
     if while_ == "late":
         eleven.plan("speak", "late")
@@ -204,7 +249,7 @@ def test_h23_closing_the_window(program: Callable[..., Program], fake: FakeClaud
         p.until_state("speaking")
     code, seconds = p.close()
     assert code == 0, f"exit code {code & 0xFFFFFFFF:#x}"
-    assert seconds < 5 and p.left() == [] and eleven.key not in p.logs()
+    assert seconds < 5 * PATIENCE and p.left() == [] and eleven.key not in p.logs()
 
 
 def test_a12_starting_again_at_once(program: Callable[..., Program], fake: FakeClaude) -> None:
@@ -259,7 +304,7 @@ def test_f20_while_a_reply_streams(program: Callable[..., Program], fake: FakeCl
     p.until_state("idle")
     p.send("say still here")
     page.wait('document.getElementById("log").innerText.trim().endsWith("still here")')
-    assert back < 5, f"the page was back after {back:.1f} s"
+    assert back < 5 * PATIENCE, f"the page was back after {back:.1f} s"
     assert p.close()[0] == 0 and p.left() == [] and p.errors == ""
 
 
@@ -267,7 +312,7 @@ def test_f20_with_an_open_card(program: Callable[..., Program], fake: FakeClaude
     p = program()
     page = p.ready()
     p.until_state("idle")
-    p.send("call read_clipboard")
+    p.send(ASKED_ABOUT)
     left = "(m => m && Number(m[1]) * 60 + Number(m[2]))(/No answer in (\\d):(\\d\\d) counts as no/.exec(document.getElementById('card').innerText))"
     page.wait('document.getElementById("card").checkVisibility()')
     time.sleep(3)
@@ -281,7 +326,7 @@ def test_f20_with_an_open_card(program: Callable[..., Program], fake: FakeClaude
     page.run("new Promise(done => setTimeout(done, 800))")
     page.click("#card-yes")
     page.wait('document.getElementById("log").innerText.includes("Finished.")', seconds=20)
-    assert '"clipboard_text"' in (p.root / "data" / "dry_run.jsonl").read_text(encoding="utf-8")
+    assert '"powershell"' in (p.root / "data" / "dry_run.jsonl").read_text(encoding="utf-8")
 
 
 def test_f20_with_a_plan_and_a_notice(program: Callable[..., Program], tmp_path: Path) -> None:
@@ -292,9 +337,6 @@ def test_f20_with_a_plan_and_a_notice(program: Callable[..., Program], tmp_path:
     page = p.ready()
     p.until_state("idle")
     p.send('call power {"action": "shut_down", "minutes": 30}')
-    page.wait('document.getElementById("card").checkVisibility()')
-    page.run("new Promise(done => setTimeout(done, 800))")
-    page.click("#card-yes")
     page.wait('/Shutting down at \\d\\d:\\d\\d/.test(document.getElementById("countdown").innerText)', seconds=20)
     p.until_state("idle")
     seen = on_screen(page)
@@ -320,7 +362,7 @@ def test_f20_four_times(program: Callable[..., Program]) -> None:
         p.until_state("idle")
     assert p.process.poll() is None and p.errors == ""
     kill_page(p)
-    assert p.process.wait(30) == 1 and p.errors == GONE and p.left() == []
+    assert p.process.wait(30 * PATIENCE) == 1 and p.errors == GONE and p.left() == []
 
 
 def test_f20_the_browser_ends(program: Callable[..., Program]) -> None:
@@ -328,7 +370,7 @@ def test_f20_the_browser_ends(program: Callable[..., Program]) -> None:
     p.ready()
     p.until_state("idle")
     p.browser("").kill()
-    assert p.process.wait(30) == 1 and p.errors == GONE and p.left() == []
+    assert p.process.wait(30 * PATIENCE) == 1 and p.errors == GONE and p.left() == []
 
 
 def test_f20_the_message_box(program: Callable[..., Program]) -> None:
@@ -357,7 +399,7 @@ def test_f20_the_message_box(program: Callable[..., Program]) -> None:
 
         box = wait_until(lambda: desktop.do(lambda: [h for h, _ in programs.windows_of(pids) if GONE in words(h)]), 30, "the message box")[0]
         desktop.do(lambda: user.PostMessageW(ctypes.c_void_p(box), programs.WM_CLOSE, 0, 0))
-        assert p.process.wait(20) == 1 and p.left() == []
+        assert p.process.wait(20 * PATIENCE) == 1 and p.left() == []
     finally:
         desktop.close()
 
@@ -729,10 +771,10 @@ def test_a_hidden_window_never_appears(program: Callable[..., Program]) -> None:
     p.ready()
     p.until_state("idle")
     handle = p.window()
-    p.send("call read_clipboard")
+    p.send(ASKED_ABOUT)
     p.page.wait('document.getElementById("card").checkVisibility()')
     second = program()
-    second.process.wait(20)
+    second.process.wait(20 * PATIENCE)
     assert not user.IsWindowVisible(wintypes.HWND(handle))
     p.page.key("Escape")
 

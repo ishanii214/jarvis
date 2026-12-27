@@ -46,13 +46,12 @@ NOT_HEARD = hindi("I didn't catch that.\"")
 PC_STAYS_ON = hindi("so the PC stays on")
 YES_OR_NO = hindi("was that a yes or a no")
 ONLY_ENGLISH = hindi("I only understand spoken English")
-NEEDS_CLICK = hindi("That one needs a click")
-LOOK_AND_CLICK = hindi("check something on screen")
+LOOK_FIRST = hindi("any card without a question")
 ONE_MOMENT, DONE = hindi("One moment", 0), hindi("One moment", 1)
 COUNTDOWN = {action: hindi("in thirty seconds", number) for number, action in enumerate(("shut_down", "restart", "sleep"))}
 ENGLISH = {NOT_HEARD: "Sorry, I didn't catch that.", PC_STAYS_ON: "I didn't catch that, so the PC stays on.", YES_OR_NO: "Sorry, was that a yes or a no?",
-           ONLY_ENGLISH: "I only understand spoken English right now.", NEEDS_CLICK: "That one needs a click.",
-           LOOK_AND_CLICK: "I need you to check something on screen and click.", ONE_MOMENT: "One moment.", DONE: "Done.",
+           ONLY_ENGLISH: "I only understand spoken English right now.", ONE_MOMENT: "One moment.", DONE: "Done.",
+           LOOK_FIRST: "There is something on the screen to check first. Shall I carry on?",
            COUNTDOWN["shut_down"]: "Shutting down in thirty seconds.", COUNTDOWN["restart"]: "Restarting in thirty seconds.",
            COUNTDOWN["sleep"]: "Going to sleep in thirty seconds."}
 
@@ -68,7 +67,7 @@ def in_words(number: int) -> str:
 
 
 # What else can be heard while a card is open. Its microphone may catch the end of each.
-BESIDE_A_CARD = [LOOK_AND_CLICK, NEEDS_CLICK, YES_OR_NO, ONLY_ENGLISH]
+BESIDE_A_CARD = [YES_OR_NO, ONLY_ENGLISH]
 
 
 def questions() -> list[str]:
@@ -80,5 +79,5 @@ def questions() -> list[str]:
         for line in lines:
             for n in (2, 40, 100):
                 for name in names if "name" in line else names[:1]:
-                    found.append(re.sub(r"\{(\w)\}", str(n), re.sub(r"\{(?:folder name|name with spaces)\}", name, line)))
+                    found.append(re.sub(r"\{(\w)\}", str(n), re.sub(r"\{(?:(?:folder|file|app) name|name with spaces)\}", name, line)))
     return list(dict.fromkeys(found))

@@ -33,7 +33,8 @@ MOST_BUFFERED = 0.2
 STUCK_SECONDS = 3.0
 # Listing the devices afresh interrupts what is open, so it isn't done for every sentence of an answer.
 SECONDS_BETWEEN_LISTS = 5.0
-IDLE_SECONDS = 2.0
+# Opening the loudspeaker takes up to a fifth of a second, which Claude's answer mustn't have to wait for once more.
+IDLE_SECONDS = 15.0
 # So short that a file stops as quickly as a loudspeaker.
 PIECE = SPOKEN_RATE // 50
 
@@ -68,6 +69,9 @@ class Microphone(Protocol):
 class Loudspeaker(Protocol):
     delay: float
     """Seconds between writing a sample and hearing it."""
+
+    def prepare(self) -> None:
+        """Opens itself for what will soon be written. Raises DeviceProblem."""
 
     def write(self, samples: np.ndarray) -> None:
         """Plays samples of 22,050 Hz, and takes about as long as they last. Opens itself. Raises DeviceProblem."""
@@ -279,11 +283,14 @@ class DeviceLoudspeaker:
         self._changed = threading.Condition()
         self._aborts = 0
 
-    def write(self, samples: np.ndarray) -> None:
+    def prepare(self) -> None:
         with self._stream_lock:
             self._last_sound = time.monotonic()
             if not self._stream:
                 self._open()
+
+    def write(self, samples: np.ndarray) -> None:
+        self.prepare()
         with self._changed:
             aborts = self._aborts
             self._buffer = np.concatenate([self._buffer, samples])
@@ -447,6 +454,9 @@ class FileLoudspeaker:
         self._wave: wave.Wave_write | None = None
         self._aborts = 0
         self._due = 0.0
+
+    def prepare(self) -> None:
+        """The file begins with the first sound."""
 
     def write(self, samples: np.ndarray) -> None:
         aborts = self._aborts
