@@ -133,6 +133,8 @@ def test_a_click_chooses_at_once(desktop: Page) -> None:                        
     chosen = """[...document.querySelectorAll('#pop-body .looks [aria-pressed="true"]')].map(b => b.dataset.look)"""
     assert desktop.run(chosen) == ["blue"] and desktop.run(KEEPS) is True
     for name in [*LOOKS[1:], "blue"]:
+        # For one picture, about 15 ms, the browser takes no clicks, because it is making a copy of the old colours.
+        desktop.wait("document.elementFromPoint(innerWidth / 2, innerHeight / 2) !== document.documentElement", seconds=2)
         click(desktop, f"#pop-body [data-look={name}]")
         desktop.wait(f"{LOOK} === '{name}'", seconds=1)
         assert desktop.run(chosen) == [name] and calls(desktop) == desk("look", name) and pop(desktop) == "Colours"
