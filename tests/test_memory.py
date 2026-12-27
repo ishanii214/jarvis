@@ -221,6 +221,23 @@ def test_g01_repeating_ones(bell: Any, repeat: str, due: datetime, after: list[s
     assert b.reminders.recent() == [] or all(r.text == "stretch" for r in b.reminders.recent())
 
 
+def test_g01_one_that_comes_in_while_another_is_announced(bell: Any) -> None:
+    """Its time is there already, too. It was once taken for one that everybody had heard of."""
+    b = bell(datetime(2026, 12, 24, 16, 0, 30))
+    ring = b.reminders._on_due
+
+    def rings(reminder: Reminder, late: bool) -> None:
+        ring(reminder, late)
+        if reminder.text == "first":
+            b.reminders.add("second", datetime(2026, 12, 24, 16, 0), "none")
+
+    b.reminders._on_due = rings
+    b.reminders.add("first", datetime(2026, 12, 24, 16, 0), "none")
+    b.reminders.start()
+    wait_until(lambda: len(b.rung) == 2 and b.next() == [], 5)
+    assert [text for text, *_ in b.rung] == ["first", "second"] and [r.text for r in b.reminders.recent()] == ["second", "first"]
+
+
 @pytest.mark.slow
 def test_g01_a_clock_that_jumps_is_noticed_within_20_seconds(bell: Any) -> None:
     """After sleep, or when Windows corrects the time, nothing wakes the thread but its own rhythm."""

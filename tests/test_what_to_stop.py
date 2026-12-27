@@ -15,7 +15,7 @@ STOPS = ["HRS stop", "Jarvis ruko", "Jardis band karo", "जार्विस �
 
 
 def means_stop(words: str, counts_down: bool = False, has_work: bool = True) -> bool:
-    engine = SimpleNamespace(counts_down=lambda: counts_down, _has_work=lambda window: has_work)
+    engine = SimpleNamespace(_now="en", counts_down=lambda: counts_down, _has_work=lambda window: has_work)
     return Voice._means_stop(engine, SimpleNamespace(kind="wake"), SimpleNamespace(words=words))
 
 

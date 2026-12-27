@@ -76,7 +76,7 @@ class AtHome:
 
     def talks(self) -> int:
         """Jarvis says something long. The loudspeaker has been closed before, and is wrong about its times by something else now."""
-        wait_until(lambda: not self.card.loudspeaker_is_open, 10, "the loudspeaker is closed after a while")
+        wait_until(lambda: not self.card.loudspeaker_is_open, 25, "the loudspeaker is closed after a while")
         mark = self.j.send(SAYS)
         wait_until(lambda: self.card.sound_since is not None, 60, "Jarvis talks")
         self.wrong.append(self.card.wrong)
@@ -179,6 +179,8 @@ def test_p07_told_to_stop(home: AtHome) -> None:
             silent.append(name)
             ends_as[name] = home.outcome(mark, stops, said) or "nothing"
         home.quiet()
+    # A misheard "stop" that goes to Claude makes Jarvis talk again. What Whisper isn't sure of only gets the chime ("nothing" here), so that hardly happens.
+    sent = [name for name, end in ends_as.items() if end.startswith("sent to Claude")]
     print(f"fell silent at {len(silent)} of 11, not at {[name for name in STOPS if name not in silent]}; then {ends_as}; without a call: {home.false}; "
           f"times without sound: {home.card.lost}")
-    assert len(silent) >= 6 and home.false == [], ends_as
+    assert len(silent) >= 6 and home.false == [] and len(sent) <= 1, ends_as

@@ -9,22 +9,32 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
+from jarvis.brain.mind import Request
 from jarvis.brain.prompts import COMPACTION_INSTRUCTIONS, context_block
+from jarvis.safety.untrusted import MARK
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from datetime import datetime
 
-    from jarvis.brain.client import Reply
+    from jarvis.brain.mind import Reply
 
 Block = dict[str, Any]
 
-MAX_TOKENS = 64_000
-COMPACT_FROM = 60_000
-BETAS = ("server-side-fallback-2026-07-01", "compact-2026-01-12", "thinking-display-updates-2026-08-18")
-CACHE = {"type": "ephemeral", "ttl": "1h"}
+# The owner may take their time between two requests.
+KEEP_MINUTES = 60
 
 # What another model may not get back when it has taken over a reply half-way.
 BOUND_TO_A_MODEL = {"thinking", "redacted_thinking", "connector_text", "tool_use"}
+
+LONGEST_PAST = 60_000
+PAST_NOTE = (
+    "<context>\n"
+    "The owner has opened an earlier conversation again, from {when}, and goes on with it. Only what was said is left "
+    "of it, not the results of tools. Files, apps and everything else may have changed since.\n"
+    "</context>"
+)
+NOT_ANSWERED = "(This was left without an answer.)"
 
 REMOVED = (
     "(Note from the app, not from the owner. An automated safety check stopped the reply to the owner's last message, "
@@ -46,37 +56,73 @@ class Conversation:
     def __init__(self, *, model: str, effort: str, system: str, tools: list[dict[str, Any]], plain: bool) -> None:
         self.messages: list[dict[str, Any]] = []
         self.container: str | None = None
+        self._model = model
+        self._effort = effort
+        self._system = system
+        self._tools = tools
+        self._plain = plain
         self._request_start = 0
-        self._fixed: dict[str, Any] = {
-            "model": model,
-            "max_tokens": MAX_TOKENS,
-            "output_config": {"effort": effort},
-        }
-        if not plain:
-            compact = {
-                "type": "compact_20260112",
-                "trigger": {"type": "input_tokens", "value": COMPACT_FROM},
-                "instructions": COMPACTION_INSTRUCTIONS,
-            }
-            self._fixed |= {
-                "thinking": {"type": "adaptive", "display": "updates"},
-                "betas": list(BETAS),
-                "fallbacks": "default",
-                "context_management": {"edits": [compact]},
-            }
-        self._fixed |= {
-            "cache_control": dict(CACHE),
-            "system": [{"type": "text", "text": system, "cache_control": dict(CACHE)}],
-            "tools": tools,
-        }
+        # Others may have had a say in it, even if no block shows that.
+        self.is_mixed = False
 
-    def start_request(self, text: str, spoken: bool, now: datetime, english_only: bool = False) -> None:
+    @property
+    def is_alone(self) -> bool:
+        """Whether nothing by others is in it yet: no page, no file, no picture, nothing out of another program."""
+        blocks = (block for message in self.messages for block in message["content"])
+        return not self.is_mixed and not any(map(_is_by_others, blocks))
+
+    def use(self, model: str) -> None:
+        """Goes on with another model. Everything else in front of the next message stays as it is, to the letter."""
+        if model != self._model:
+            self._model = model
+            self.container = None
+
+    def recall(self, turns: Sequence[tuple[bool, str]], when: str) -> None:
+        """Puts an earlier conversation in front of everything: who spoke, True for the owner, and what they said. Of a
+        very long one only the end. What Jarvis said there may come from others, so the owner isn't alone any more."""
+        kept, size = [], 0
+        for is_owner, text in reversed(turns):
+            size += len(text)
+            if kept and size > LONGEST_PAST:
+                break
+            kept.append((is_owner, text[-LONGEST_PAST:]))
+        kept.reverse()
+        while kept and not kept[0][0]:
+            del kept[0]
+        if not kept:
+            return
+        self.is_mixed = True
+        before = False
+        for is_owner, text in kept:
+            if is_owner:
+                if before:
+                    self._add("assistant", [_text(NOT_ANSWERED)])
+                note = [] if self.messages else [_text(PAST_NOTE.format(when=when))]
+                self._add("user", [*note, _text(text)])
+            elif before:
+                self._add("assistant", [_text(text)])
+            else:
+                self.messages[-1]["content"].append(_text(f"\n\n{text}"))
+            before = is_owner
+        if before:
+            self._add("assistant", [_text(NOT_ANSWERED)])
+
+    def start_request(
+        self,
+        text: str,
+        spoken: bool,
+        now: datetime,
+        english_only: bool = False,
+        notes: Sequence[str] = (),
+        attached: Sequence[Block] = (),
+    ) -> None:
+        """notes: what the app has said and done by itself. attached: the files that the owner has sent along."""
         self._request_start = len(self.messages)
-        self._add("user", [_text(context_block(spoken, now, english_only)), _text(text)])
+        self._add("user", [_text(context_block(spoken, now, english_only, notes)), *attached, _text(text)])
 
     def add_reply(self, reply: Reply) -> None:
         """Stores a reply. Blank text is left out, because Claude refuses to take it back."""
-        content = [block for block in replayable(reply.content) if not _is_blank(block)]
+        content = [block for block in replayable(reply.content) if not is_blank(block)]
         if content:
             self._add("assistant", content)
         if reply.container:
@@ -106,24 +152,29 @@ class Conversation:
         self._add("user", [_text(note)])
         self._add("assistant", [_text("Understood.")])
 
-    def to_request(self) -> dict[str, Any]:
-        request = self._fixed | {"messages": list(self.messages)}
-        if self.container:
-            request["container"] = self.container
-        return request
+    def to_request(self) -> Request:
+        return Request(
+            model=self._model,
+            effort=self._effort,
+            system=self._system,
+            messages=list(self.messages),
+            tools=self._tools,
+            web=True,
+            notes=True,
+            shorten=COMPACTION_INSTRUCTIONS,
+            keep=KEEP_MINUTES,
+            plain=self._plain,
+            container=self.container,
+        )
 
-    def without_extras(self, tools: list[dict[str, Any]]) -> Conversation:
-        """The same conversation in plain mode. This works only before the first reply, which is bound to the tools."""
-        fixed = self._fixed
+    def without_extras(self) -> Conversation:
+        """The same conversation in plain mode. This works only before the first reply, which is bound to the extras."""
         plain = Conversation(
-            model=fixed["model"],
-            effort=fixed["output_config"]["effort"],
-            system=fixed["system"][0]["text"],
-            tools=tools,
-            plain=True,
+            model=self._model, effort=self._effort, system=self._system, tools=self._tools, plain=True
         )
         plain.messages = list(self.messages)
         plain._request_start = self._request_start
+        plain.is_mixed = self.is_mixed
         return plain
 
     def _add(self, role: str, content: list[Block]) -> None:
@@ -147,6 +198,20 @@ class Conversation:
             if any(is_open_server_tool(block, finished) for block in self.messages[index]["content"]):
                 return index
         return None
+
+
+def _is_by_others(block: Block) -> bool:
+    # The first three come with a file that the owner has attached.
+    if block["type"] in ("image", "document"):
+        return True
+    if block["type"] == "text":
+        return MARK in block["text"]
+    if block["type"] != "tool_result":
+        # Of the tools that run at Anthropic, all bring something from the web.
+        return block["type"].endswith("_tool_result")
+    inner = block.get("content") or []
+    parts = [{"type": "text", "text": inner}] if isinstance(inner, str) else inner
+    return any(part["type"] != "text" or MARK in part["text"] for part in parts)
 
 
 def replayable(content: list[Block]) -> list[Block]:
@@ -193,7 +258,7 @@ def _text(text: str) -> Block:
     return {"type": "text", "text": text}
 
 
-def _is_blank(block: Block) -> bool:
+def is_blank(block: Block) -> bool:
     return block["type"] == "text" and not block["text"].strip()
 
 

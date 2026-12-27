@@ -26,7 +26,7 @@ from jarvis.pc.windows import WindowsPc
 ALLOWED = {name.upper() for name in (
     "SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA",
     "LOCALAPPDATA", "ProgramData", "ProgramFiles", "ProgramFiles(x86)", "CommonProgramFiles", "PUBLIC", "USERNAME", "COMPUTERNAME",
-    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "PYTHONUTF8")}
+    "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "PYTHONUTF8", "OPENBLAS_NUM_THREADS")}
 # what the starter of a virtual environment and PowerShell add by themselves
 ADDED = {"__PYVENV_LAUNCHER__", "PSMODULEPATH", "PSEXECUTIONPOLICYPREFERENCE"}
 
@@ -59,7 +59,7 @@ def test_c17_the_environment(tmp_path: Path, dummies: None, dry_run: bool) -> No
     paths = make_paths(tmp_path)
     given = child_environment(paths, dry_run)
     assert {name.upper() for name in given} <= ALLOWED
-    assert given["PYTHONUTF8"] == "1"
+    assert given["PYTHONUTF8"] == given["OPENBLAS_NUM_THREADS"] == "1"
     assert "dummy-secret-value" not in given.values()
     values = {name.upper(): value for name, value in given.items()}
     for name in ("SYSTEMROOT", "PATH", "TEMP", "COMSPEC", "PROGRAMFILES"):

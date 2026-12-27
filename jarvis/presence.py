@@ -47,7 +47,7 @@ class Presence:
             "busy": False,
             "speaking": False,
             "counting": False,
-            "card": "",
+            "card": False,
             "listening": "",
             "mic": "loading",
         }
@@ -100,7 +100,9 @@ class Presence:
             return "no_key", "Jarvis needs your Claude key first."
         if flags["card"]:
             return "approval", self._card_hint(mic_on)
-        if flags["listening"] in LISTENING_HINTS:
+        # The window for an answer closes a moment after its card.
+        is_too_late = flags["listening"] == "answer" and not flags["counting"]
+        if flags["listening"] in LISTENING_HINTS and not is_too_late:
             return "listening", LISTENING_HINTS[flags["listening"]]
         if flags["speaking"]:
             return "speaking", 'To interrupt, click the ring or say "Hey Jarvis".' if mic_on else "To interrupt, click the ring."
@@ -116,8 +118,6 @@ class Presence:
         listening = self._flags["listening"]
         if listening == "hearing":
             return LISTENING_HINTS[listening]
-        if self._flags["card"] == "click":
-            return "Read the card, then click."
         if listening == "answer":
             return "Say yes or no, or choose on the card."
         if self._has_listened and mic_on:

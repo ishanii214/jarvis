@@ -151,7 +151,7 @@ def test_the_notice_about_the_loudspeaker_goes(jarvis: Callable[..., Jarvis]) ->
 
 def test_g06_readme() -> None:
     text = (PROGRAM / "README.md").read_text(encoding="utf-8")
-    assert len(text.splitlines()) < 120
+    assert len(text.splitlines()) < 150
     flat = " ".join(text.lower().replace("\u2019", "'").split())
     wanted = {
         "start": r"start jarvis\.bat", "the key": r"\bkey\b", "the key page": r"platform\.claude\.com/keys/api-keys", "examples of what to say": r"hey jarvis",
@@ -160,9 +160,10 @@ def test_g06_readme() -> None:
         "the logs": r"data\\logs|data/logs", "licence of the wake word": r"cc by-nc-sa 4\.0", "only for personal use": r"non-commercial", "piper": r"gpl-3\.0|gpl 3\.0|gplv3",
         "licence of the voice": r"cc by 4\.0", "credit for the voice": r"cstr vctk corpus, university of edinburgh", "30 days": r"30 days",
         "another model may answer": r"another (claude )?model", "the microphone is on from the start": r"microphone is on", "stop and esc": r"\besc\b",
-        "reading files without asking": r"without asking", "no clicking in other programs": r"(click|type).{0,40}other programs", "closing ends it": r"clos.{0,60}(ends|stops)",
+        "reading files without asking": r"without asking", "working in other apps": r"jarvis can work in another app", "the choice of the model": r"choose another claude", "closing ends it": r"clos.{0,60}(ends|stops)",
         "minimised it listens": r"minimi[sz]ed", "the recycle bin": r"recycle bin", "reminders only while it is open": r"reminders sound only while",
         "starting with Windows": r"start with windows", "ending that": r"don't",
+        "the window": r"everything around the conversation is live", "who gets to know the city": r"open-meteo and the headlines from google news",
         "interrupting": r"while jarvis is speaking it hears you most of the time, better after its first sentences\."}
     assert [name for name, pattern in wanted.items() if not re.search(pattern, flat)] == []
 
@@ -243,13 +244,18 @@ def users(*libraries: str) -> set[str]:
 
 
 def test_who_imports_what() -> None:
-    assert users("anthropic") <= {"brain/client.py", "brain/problems.py", *(f"tools/{f.name}" for f in (CODE / "tools").glob("*.py"))}
-    assert users("httpx2") <= {"brain/client.py", "brain/problems.py", "voice/elevenlabs.py"}
+    maker = {f"brain/claude/{name}.py" for name in ("client", "errors", "prices", "wire")}
+    assert users("anthropic") <= {"brain/tool.py", *maker}
+    assert users("httpx2") <= {"voice/elevenlabs.py", "sites/web.py", *maker}
     assert users("sounddevice") <= {"voice/devices.py"}
     assert users("piper_tts", "faster_whisper", "openwakeword") <= {"voice/models.py", "voice/speech.py", "check.py"}
     assert users("webview") <= {"ui/window.py"}
-    assert users("pycaw", "send2trash") <= {"pc/windows.py"}
-    assert users("comtypes") <= {"pc/windows.py", "pc/startup.py"}          # the second one for the shortcut in the startup folder (4.6)
+    assert users("send2trash") <= {"pc/windows.py"}
+    # The second one to know whether the owner is in a call
+    assert users("pycaw") <= {"pc/windows.py", "pc/engaged.py"}
+    # The second one for the shortcut in the startup folder (4.6), the third one for the pictures of the apps
+    assert users("comtypes") <= {"pc/windows.py", "pc/startup.py", "pc/icons.py", "pc/engaged.py", "hands/automation.py"}
+    assert users("openpyxl", "pypdf", "docx", "pptx") <= {"tools/extract.py", "office.py", "insets.py", "charts.py"}
     apps = {f.relative_to(CODE).as_posix() for f in CODE.rglob("*.py") if any(n.startswith("jarvis.app") and n.split(".")[1] == "app" for n in imports(f)[1])}
     assert apps <= {"__main__.py"}
     for part, others in (("brain", ("voice", "ui")), ("voice", ("brain", "ui")), ("ui", ("brain", "voice"))):
@@ -257,11 +263,11 @@ def test_who_imports_what() -> None:
             assert not [n for n in imports(file)[1] if n.startswith(tuple(f"jarvis.{o}" for o in others))], file.name
     for file in (CODE / "skills").rglob("*.py"):
         used = {n.split(".")[2] for n in imports(file)[1] if n.startswith("jarvis.brain.")}
-        assert used <= {"client", "problems", "cost"}, file.name
+        assert used <= {"mind", "problems", "cost"}, file.name
 
 
 def test_slow_libraries_only_inside_functions() -> None:
-    slow = ("anthropic", "httpx2", "sounddevice", "pycaw", "PIL", "openpyxl", "pypdf", "docx", "piper_tts", "faster_whisper", "openwakeword")
+    slow = ("anthropic", "httpx2", "sounddevice", "pycaw", "PIL", "openpyxl", "pypdf", "docx", "pptx", "piper_tts", "faster_whisper", "openwakeword")
     found = {f.relative_to(CODE).as_posix(): sorted(n for n in imports(f)[0] if n.split(".")[0] in slow) for f in CODE.rglob("*.py")}
     assert {name: used for name, used in found.items() if used} == {}
 

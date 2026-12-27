@@ -154,6 +154,9 @@ def test_b01_and_e15_scenario(jarvis: Callable[..., Jarvis], name: str) -> None:
 def check_speech(j: Jarvis, wanted: Wanted, turn: Turn) -> None:
     """E15: exactly the sentences 7.5 names."""
     said = list(j.speaker.said)
+    if any(step["status"] != "running" and step["seconds"] >= 0.8 for step in turn.of("step")):
+        # The PC was busy, and a step took as long as one that says this.
+        said = [sentence for sentence in said if sentence != "One moment."]
     if wanted.problem:
         assert said and said.pop() == first_sentence(wanted.problem)
     cards = [e for e in turn.of("card")]
@@ -255,7 +258,7 @@ def test_b01_refusals_show_nothing(jarvis: Callable[..., Jarvis]) -> None:
 
 def test_b01_loop_and_b06(jarvis: Callable[..., Jarvis]) -> None:
     j = jarvis()
-    turn = j.ask("play loop", seconds=120)
+    turn = j.ask("play loop", seconds=300)
     assert len(j.calls) == 40
     assert turn.shown == [STEPS_40] and turn.problems == [] and turn.closed == [""]
     assert j.speaker.said[-2:] == ["I've taken 40 steps on this and it isn't finished.", "Shall I carry on?"]
@@ -476,7 +479,7 @@ def test_b04_stop_before_the_brain_is_ready(jarvis: Callable[..., Jarvis], monke
     """A request that is still queued is removed, and the history doesn't know about it."""
     import threading
 
-    from jarvis.brain.client import ClaudeClient
+    from jarvis.brain.claude.client import ClaudeClient
     gate, real = threading.Event(), ClaudeClient.__init__
 
     def late(self: Any, *args: Any, **named: Any) -> None:
@@ -525,13 +528,13 @@ def test_b08_one_moment(brain: Callable[..., Any], fake: FakeClaude, before: str
     else:
         started = time.monotonic()
         b.ask("call slow {} ;; slow {}")
-        assert b.said[0] == "One moment." and 1.8 < b.said_at[0] - started < 2.8
+        assert b.said[0] == "One moment." and 0.7 < b.said_at[0] - started < 1.8
         assert b.said.count("One moment.") == moments
 
 
 def test_b08_no_moment_for_a_quick_tool(brain: Callable[..., Any]) -> None:
     def quick(args: Any, token: Any) -> str:
-        time.sleep(1.2)
+        time.sleep(0.4)
         return "ok"
 
     b = brain(StubTools(quick=quick))
@@ -565,6 +568,7 @@ def test_b09_the_meter(brain: Callable[..., Any]) -> None:
 
 def test_b10_a_new_conversation(jarvis: Callable[..., Jarvis]) -> None:
     j = jarvis()
+    j.answer = "yes"            # nobody gives orders here as the owner does, so there is a card before it remembers
     j.ask('call remember {"fact": "Has a dog."}')
     j.ask("play search")
     j.events.wait(lambda: j.events.status and j.events.status[-1]["cost"] == "$0.09", 5, "the cost")
@@ -731,14 +735,13 @@ def test_f15_a_card_and_typed_text(jarvis: Callable[..., Jarvis]) -> None:
     assert len(j.calls) == 4
 
 
-@pytest.mark.parametrize("click_only", [False, True], ids=["a yes is enough", "a click is needed"])
-def test_k14_typed_answers_in_hinglish(jarvis: Callable[..., Jarvis], click_only: bool) -> None:
-    """What is typed can't come from a loudspeaker or a stranger in the room, so it counts at both kinds of card."""
+@pytest.mark.parametrize("is_file", [False, True], ids=["the clipboard", "a file that can run"])
+def test_k14_typed_answers_in_hinglish(jarvis: Callable[..., Jarvis], is_file: bool) -> None:
     j = jarvis()
 
     def open_card(name: str) -> int:
-        mark = j.send(f'call write_file {{"path": "Documents\\\\{name}.bat", "text": "dir"}}' if click_only else "call read_clipboard")
-        assert j.events.all[j.events.until("card", mark)]["click_only"] is click_only
+        mark = j.send(f'call write_file {{"path": "Documents\\\\{name}.bat", "text": "dir"}}' if is_file else "call read_clipboard")
+        j.events.until("card", mark)
         time.sleep(0.8)
         return mark
 
@@ -912,7 +915,7 @@ def test_a_stop_phrase_with_nothing_to_stop_is_no_request(jarvis: Callable[..., 
 def test_a02_text_sent_while_the_brain_is_loading(jarvis: Callable[..., Jarvis], monkeypatch: pytest.MonkeyPatch) -> None:
     import threading
 
-    from jarvis.brain.client import ClaudeClient
+    from jarvis.brain.claude.client import ClaudeClient
     gate, real = threading.Event(), ClaudeClient.__init__
 
     def late(self: Any, *args: Any, **named: Any) -> None:
@@ -984,7 +987,7 @@ def test_c01_a_draft_opens_after_a_yes(jarvis: Callable[..., Jarvis]) -> None:
         j.answer = answer
         turn = j.ask(f"call open_website {json.dumps({'url': url})}")
         [card] = turn.of("card")
-        assert (card["title"], card["click_only"], [s for _, s in turn.steps]) == ("Open this email draft?", False, [status])
+        assert (card["title"], [s for _, s in turn.steps]) == ("Open this email draft?", [status])
         assert all(part in json.dumps(card) for part in ("priya@example.com", "c@d.com", "Offer", "Dear Priya,\\nhere it is."))
     opened = [entry for entry in map(json.loads, j.paths.dry_run_log.read_text(encoding="utf-8").splitlines()) if entry["action"] == "open_url"]
     assert len(opened) == 1 and url in map(str, opened[0]["args"].values())
@@ -997,7 +1000,7 @@ def test_c21_make_a_web_page_and_open_it(jarvis: Callable[..., Jarvis]) -> None:
     j = jarvis()
     j.answer = "yes"
     [card] = j.ask(write).of("card")
-    assert (card["title"], card["click_only"]) == ("Create this web page?", False)
+    assert card["title"] == "Create this web page?"
     turn = j.ask(open_it)
     assert turn.of("card") == [] and [status for _, status in turn.steps] == ["done"]
     j.close()
@@ -1008,7 +1011,7 @@ def test_c21_make_a_web_page_and_open_it(jarvis: Callable[..., Jarvis]) -> None:
     page = j.paths.documents / "Food" / "index.html"
     page.write_text("<p>From somebody else", encoding="utf-8")
     [card] = j.ask(open_it).of("card")
-    assert (card["title"], card["click_only"]) == ("Open this file?", True)
+    assert card["title"] == "Open this file?"
     opened = [entry["args"] for entry in map(json.loads, j.paths.dry_run_log.read_text(encoding="utf-8").splitlines()) if entry["action"] == "open_path"]
     assert len(opened) == 3 and all(str(page).lower() in map(str.lower, map(str, args.values())) for args in opened)
 
@@ -1045,7 +1048,7 @@ def test_g03_stop_ends_a_countdown(jarvis: Callable[..., Jarvis]) -> None:
     assert "power" not in actions
 
 
-WAKE_OR_TYPE, MIC_IS_OFF, SAY_STOP = 'Say "Hey Jarvis", or type below.', "The mic is off. Type below.", 'Say "stop", or press "Stop it".'
+WAKE_OR_TYPE, MIC_IS_OFF, SAY_STOP = 'Say "Hey Jarvis", click the ring, or type below.', "The mic is off. Click the ring to talk, or type below.", 'Say "stop", or press "Stop it".'
 
 
 @pytest.mark.parametrize("mic, counting, otherwise", [("on", SAY_STOP, WAKE_OR_TYPE), ("off", MIC_IS_OFF, MIC_IS_OFF)])

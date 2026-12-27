@@ -43,7 +43,11 @@ ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 DAY = 86_400
 
 # The fields for each of the three ways to listen
-LISTENS_FOR = {"both": {"language_code": "hi", "secondary_language_codes": "en"}, "en": {"language_code": "en"}, "hi": {"language_code": "hi"}}
+# Any language that it is told comes with English. English and Hindi can also be alone, and without any it finds out by itself.
+ALONE = ({}, {"language_code": "en"}, {"language_code": "hi"})
+FAST = set("ja zh de hi fr ko pt it es id nl tr fil pl sv bg ro ar cs el fi hr ms sk da ta uk ru hu no vi".split())
+OTHERS = set("pa bn mr gu te kn ml or as ur ne sd fa he th sw".split())        # only the model eleven_v3 speaks these
+FOR_ALL = "eleven_v3"
 DEVANAGARI = re.compile("[\u0900-\u097f]")
 # One that touches a Latin letter, such as MP3 or 10GB, is part of a name. \d knows the digits of Hindi too.
 LONE_NUMBER = re.compile(r"(?<![A-Za-z\d])(?<!\d[.,])\d+(?:[.,]\d+)*(?![A-Za-z\d])(?![.,]\d)")
@@ -395,7 +399,7 @@ class FakeElevenLabs:
             body = entry["body"] = json.loads(data)
         except ValueError:
             raise Refused("that isn't JSON") from None
-        _only(body, {"text": None, "model_id": None, "previous_text": None, "apply_text_normalization": "on", "language_code": "hi"}, needed={"text"})
+        _only(body, {"text": None, "model_id": None, "previous_text": None, "apply_text_normalization": "on", "language_code": None}, needed={"text"})
         if not all(isinstance(value, str) for value in body.values()):
             raise Refused("all fields are texts")
         if not 0 < len(body["text"].strip()) <= len(body["text"]) <= 1000:
@@ -404,10 +408,15 @@ class FakeElevenLabs:
             raise Refused("this isn't the name of a model")
         if "previous_text" in body and body["previous_text"] not in [request["body"]["text"] for request in self.of(SPEAK)[:entry["number"]] if request["body"]]:
             raise Refused("previous_text isn't what was said before")
-        is_full, is_hindi, text = "apply_text_normalization" in body, "language_code" in body, body["text"]
-        if is_hindi and not is_full:
+        is_full, language, text = "apply_text_normalization" in body, body.get("language_code"), body["text"]
+        is_hindi = language == "hi"
+        if language and language not in (FAST | OTHERS if body.get("model_id") == FOR_ALL else FAST):
+            raise Refused(f"this model doesn't speak {language}")
+        if "previous_text" in body and body.get("model_id") == FOR_ALL:
+            raise Refused("Providing previous_text or next_text is not yet supported with the 'eleven_v3' model.", 400, "unsupported_model")
+        if language and not is_full:
             raise Refused("the modest form names no language")
-        if is_full and not is_hindi and len(DEVANAGARI.findall(text)) > len(re.findall("[A-Za-z]", text)):
+        if is_full and not language and len(DEVANAGARI.findall(text)) > len(re.findall("[A-Za-z]", text)):
             raise Refused("Hindi without its language_code")
         if is_hindi and LONE_NUMBER.search(text):
             raise Refused("a number in Hindi that isn't written as words")
@@ -421,8 +430,9 @@ class FakeElevenLabs:
         languages = {name: fields[name] for name in ("language_code", "secondary_language_codes") if name in fields}
         _only({name: value for name, value in fields.items() if name not in languages},
               {"model_id": "scribe_v3", "file_format": "pcm_s16le_16", "tag_audio_events": "false"}, needed={"model_id"})
-        if languages not in (list(LISTENS_FOR.values()) if "file_format" in fields else [{}]):
-            raise Refused(f"{languages} isn't one of the three ways to listen", 422)
+        is_told = languages.get("language_code") in FAST | OTHERS and languages.get("secondary_language_codes") == "en"
+        if not (languages in ALONE or is_told if "file_format" in fields else languages == {}):
+            raise Refused(f"{languages} isn't one of the ways to listen", 422)
         if sound is None:
             raise Refused("there is no file")
         if "file_format" in fields:

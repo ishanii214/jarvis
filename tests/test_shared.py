@@ -30,7 +30,7 @@ from jarvis.presence import Presence
 from jarvis.settings import Settings, load_settings, save_switch
 from jarvis.single import SingleInstance
 from jarvis.status import StatusLine, battery, memory
-from jarvis.store import SaveError, read_json, write_json, write_text
+from jarvis.store import SaveError, read_json, remove_folder, write_json, write_text
 
 KEY = "sk-ant-api03-" + "aB3_-" * 8
 DEFAULTS = Settings(model="claude-opus-5-6", effort="medium", wake_threshold=0.3, voice_speaker=95, mic_on=True, voice_on=True)
@@ -180,6 +180,18 @@ def test_a08_a_file_that_is_held_for_a_moment(tmp_path: Path) -> None:
     threading.Timer(0.2, let_go).start()
     write_json(file, [2])
     assert json.loads(file.read_bytes()) == [2]
+
+
+def test_a_folder_with_a_file_that_is_held_for_a_moment(tmp_path: Path) -> None:
+    folder = tmp_path / "site" / "images"
+    folder.mkdir(parents=True)
+    for name in ("one.jpg", "two.jpg"):
+        (folder / name).write_text("x")
+    let_go = hold(folder / "one.jpg")
+    threading.Timer(0.2, let_go).start()
+    remove_folder(tmp_path / "site")
+    assert not (tmp_path / "site").exists()
+    remove_folder(tmp_path / "site")          # one that isn't there is no problem either
 
 
 def test_writing(tmp_path: Path) -> None:
@@ -377,7 +389,7 @@ def test_a04_the_panel_can_be_used_again_after_any_failure(tmp_path: Path, monke
     make_folders(env.paths)
     env.paths.env_file.write_bytes(b"OTHER=1\n")
     said: list[tuple[str, str]] = []
-    panel = KeyPanel(env, "claude-opus-5-6", lambda event: said.append((event["kind"], event["message"])), lambda key: None)
+    panel = KeyPanel(env, lambda: "claude-opus-5-6", lambda event: said.append((event["kind"], event["message"])), lambda key: None)
     let_go = hold(env.paths.env_file)
     try:
         panel.save(KEY)
@@ -458,7 +470,8 @@ def test_every_switch(tmp_path: Path) -> None:
     assert folders == {
         "program": PROGRAM, "models": PROGRAM / "models", "python": PROGRAM / ".venv" / "Scripts" / "python.exe", "root": root,
         "env_file": root / ".env", "skills": root / "skills", "data": data, "settings_file": data / "settings.json",
-        "memory_file": data / "memory.json", "reminders_file": data / "reminders.json", "backups": data / "backups", "logs": data / "logs",
+        "memory_file": data / "memory.json", "reminders_file": data / "reminders.json", "plans_file": data / "plans.json",
+        "backups": data / "backups", "logs": data / "logs",
         "pack": data / "modules.pack", "webview": data / "webview", "work": data / "work", "dry_run_log": data / "dry_run.jsonl", "home": root / "home",
         **{name: root / "home" / name.capitalize() for name in ("desktop", "documents", "downloads", "pictures", "music", "videos")}}
     make_folders(env.paths)
@@ -700,21 +713,23 @@ class Screen:
     ({"loaded": False, "mic": "loading"}, ("starting", "STARTING", "Getting ready. You can type already.")),
     ({"has_key": False}, ("no_key", "NO KEY", "Jarvis needs your Claude key first.")),
     ({"has_key": False, "loaded": False, "mic": "loading"}, ("no_key", "NO KEY", "Jarvis needs your Claude key first.")),
-    ({}, ("idle", "STANDING BY", 'Say "Hey Jarvis", or type below.')),
+    ({}, ("idle", "STANDING BY", 'Say "Hey Jarvis", click the ring, or type below.')),
     ({"mic": "loading"}, ("idle", "STANDING BY", "Voice is still loading. You can type already.")),
-    ({"mic": "off"}, ("idle", "STANDING BY", "The mic is off. Type below.")),
+    ({"mic": "off"}, ("idle", "STANDING BY", "The mic is off. Click the ring to talk, or type below.")),
     ({"mic": "unavailable"}, ("idle", "STANDING BY", "Type below. The mic isn't available.")),
     ({"listening": "wake"}, ("listening", "LISTENING", "Go ahead.")),
     ({"listening": "follow_up"}, ("listening", "LISTENING", "Anything else? No need to say my name.")),
     ({"listening": "hearing"}, ("listening", "LISTENING", "Working out what you said.")),
+    ({"listening": "answer", "counting": True}, ("listening", "LISTENING", 'Say "stop", or press "Stop it".')),
+    # A click has answered the card, and the window for a spoken answer closes a moment later.
+    ({"busy": True, "listening": "answer"}, ("thinking", "THINKING", "Working on it.")),
     ({"busy": True}, ("thinking", "THINKING", "Working on it.")),
-    ({"busy": True, "speaking": True}, ("speaking", "SPEAKING", 'Say "Hey Jarvis" or press Stop to interrupt.')),
-    ({"speaking": True, "mic": "off"}, ("speaking", "SPEAKING", "Press Stop to interrupt.")),
-    ({"busy": True, "card": "ask"}, ("approval", "NEEDS YOUR OK", "Read the card, then choose.")),
-    ({"busy": True, "card": "ask", "mic": "off"}, ("approval", "NEEDS YOUR OK", "Read the card, then choose.")),
-    ({"busy": True, "card": "ask", "listening": "hearing"}, ("approval", "NEEDS YOUR OK", "Working out what you said.")),
-    ({"busy": True, "card": "ask", "listening": "answer"}, ("approval", "NEEDS YOUR OK", "Say yes or no, or choose on the card.")),
-    ({"busy": True, "card": "click"}, ("approval", "NEEDS YOUR OK", "Read the card, then click.")),
+    ({"busy": True, "speaking": True}, ("speaking", "SPEAKING", 'To interrupt, click the ring or say "Hey Jarvis".')),
+    ({"speaking": True, "mic": "off"}, ("speaking", "SPEAKING", "To interrupt, click the ring.")),
+    ({"busy": True, "card": True}, ("approval", "NEEDS YOUR OK", "Read the card, then choose.")),
+    ({"busy": True, "card": True, "mic": "off"}, ("approval", "NEEDS YOUR OK", "Read the card, then choose.")),
+    ({"busy": True, "card": True, "listening": "hearing"}, ("approval", "NEEDS YOUR OK", "Working out what you said.")),
+    ({"busy": True, "card": True, "listening": "answer"}, ("approval", "NEEDS YOUR OK", "Say yes or no, or choose on the card.")),
 ])
 def test_f10_state_word_and_hint(flags: dict[str, Any], expected: tuple[str, str, str]) -> None:
     assert Screen().shows(**(IDLE | flags)) == expected

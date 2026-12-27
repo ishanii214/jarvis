@@ -12,16 +12,19 @@ if TYPE_CHECKING:
 MOST_TURNS = 200
 MOST_STEPS = 50
 
-FOR_A_MOMENT = ("level", "hint", "accepted", "give_back")
-NEW_TURN = ("user", "reply_open", "problem")
+FOR_A_MOMENT = ("level", "room", "hint", "accepted", "give_back", "copied", "programs", "cities", "apps", "icon")
+NEW_TURN = ("user", "reply_open", "problem", "recalled")
 IN_A_TURN = ("reply_text", "reply_note", "reply_break", "reply_close", "reply_drop", "sources")
 ENDS = {"card_close": "card", "countdown_close": "countdown", "notice_clear": "notice"}
+# With the first of the two, the trouble of the second is over.
+MAKES_GOOD = {"weather": "no_weather", "news": "no_news"}
 
 
 class Told:
     def __init__(self) -> None:
         self._turns: deque[list[Event]] = deque(maxlen=MOST_TURNS)
-        # Of everything else only the newest event still holds: one of each type, or of each type and id.
+        # Of everything else only the newest event still holds: one of each type, or of each type and id. It is the event
+        # itself and no copy, because the desk goes on writing into it what the page has changed since (desk/desk.py).
         self._newest: dict[tuple[str, str], tuple[Event, float]] = {}
 
     def add(self, event: Event) -> None:
@@ -39,6 +42,7 @@ class Told:
         elif kind in ENDS:
             self._newest.pop((ENDS[kind], name), None)
         else:
+            self._newest.pop((MAKES_GOOD.get(kind, ""), name), None)
             self._newest[kind, name] = event, time.monotonic()
             self._forget([place for place in self._newest if place[0] == "step"][:-MOST_STEPS])
 

@@ -19,7 +19,7 @@ from helpers import wait_until
 from jarvis.safety.approvals import Card
 from jarvis.safety.levels import Level
 
-SORRY, YES_OR_NO, CLICK = "Sorry, I didn't catch that.", "Sorry, was that a yes or a no?", "That one needs a click."
+SORRY, YES_OR_NO = "Sorry, I didn't catch that.", "Sorry, was that a yes or a no?"
 ONLY_ENGLISH = "I only understand spoken English right now."
 COMMAND, ANSWER = 75, 188           # how many frames a window waits for somebody to speak
 
@@ -44,19 +44,24 @@ def quiet(frames: int) -> list[Frame]:
     return [Frame()] * frames
 
 
-HEY = [*talk("hey", 3), *talk("jarvis", 3), Frame(0.9, 0.99, "jarvis")]        # the score goes up with the last frame
+HEY = [*talk("hey", 3), *talk("jarvis", 2), Frame(0.9, 0.1, "jarvis"), Frame(0.9, 0.99, "jarvis")]        # the score goes up with the last frames
 
 
 class Ear:
     """A microphone that gives a frame whenever the engine asks, and nothing when the script is over."""
 
     def __init__(self) -> None:
+        self.is_behind = False                  # a script takes no time, so the engine is only behind when a test says so
         self.frames: list[Frame] = [Frame()]         # by number; a frame carries its number in its first sample
         self.opened = self.closed = 0
         self.problem: Exception | None = None
         self.waiting = False                    # the engine has asked and there is nothing left
         self._queue: deque[int] = deque()
         self._changed = threading.Condition()
+
+    @property
+    def stored(self) -> int:
+        return len(self._queue) if self.is_behind else 0
 
     def open(self) -> None:
         self.opened += 1
@@ -109,7 +114,8 @@ class Parts:
         self.failed: list[str] = []
         self.wake_seen: list[int] = []
         self.recorded: list[list[int]] = []
-        self.says: deque[str] = deque()             # what Whisper finds in the next recordings, instead of the words in their frames
+        # What Whisper finds in the next recordings, instead of the words in their frames. With a number behind it: how certain it is.
+        self.says: deque[str | tuple[str, float]] = deque()
         self.resets = 0
         self.gate = threading.Event()
         self.gate.set()
@@ -137,7 +143,9 @@ class Parts:
         numbers = [round(float(x) * 32768) for x in samples[::1280]]
         self.recorded.append(numbers)
         if self.says:
-            return iter([SimpleNamespace(text=f" {self.says.popleft()}", avg_logprob=-0.3, compression_ratio=1.1)]), None
+            said = self.says.popleft()
+            text, certainty = said if isinstance(said, tuple) else (said, -0.3)
+            return iter([SimpleNamespace(text=f" {text}", avg_logprob=certainty, compression_ratio=1.1)]), None
         found = [self._ear.frames[n] for n in numbers if self._ear.frames[n].word]
         segments = []
         for (logprob, ratio), frames in itertools.groupby(found, lambda f: (f.logprob, f.ratio)):
@@ -168,6 +176,9 @@ class Mouth:
 
     def set_on(self, on: bool) -> None:
         self.on = on
+
+    def get_ready(self) -> None:
+        pass
 
     def hush(self) -> None:
         self.speaking, self.current = False, ""
@@ -255,16 +266,15 @@ class Bench:
             time.sleep(0.02)
         assert len(self.windows) == count, self.windows
 
-    def open_card(self, level: Level = Level.ASK, number: str = "card-1") -> Card:
+    def open_card(self, number: str = "card-1") -> Card:
         """A card opens and its line is heard to the end."""
-        card = Card(number, "read_clipboard", level, "Read?", (), (), "Yes", "", "Shall I?")
+        card = Card(number, "read_clipboard", Level.ASK, "Read?", (), (), "Yes", "", "Shall I?")
         self.mouth.begin("Shall I?")
         self.voice.card_opened(card)
         self.hear(quiet(3))
         assert self.listening == ""
         self.mouth.end()
-        if level is Level.ASK:
-            self.let_time_pass(lambda: self.listening == "answer")
+        self.let_time_pass(lambda: self.listening == "answer")
         return card
 
 
@@ -286,19 +296,36 @@ def bench() -> Iterator[Callable[..., Bench]]:
 # The wake word: 7.1
 # ---------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("threshold, speaking, score, hit", [
-    (0.3, False, 0.3, True), (0.3, False, 0.29, False), (0.9, False, 0.9, True), (0.9, False, 0.89, False), (0.1, False, 0.1, True), (0.1, False, 0.09, False),
-    # Two thirds of it while Jarvis speaks, but never under 0.1
-    (0.3, True, 0.201, True), (0.3, True, 0.199, False), (0.9, True, 0.601, True), (0.9, True, 0.599, False), (0.2, True, 0.134, True), (0.2, True, 0.133, False),
-    (0.15, True, 0.101, True), (0.15, True, 0.099, False), (0.1, True, 0.1, True), (0.1, True, 0.09, False),
-])
-def test_e09_thresholds(bench: Callable[..., Bench], threshold: float, speaking: bool, score: float, hit: bool) -> None:
+@pytest.mark.parametrize("threshold, score, hit", [(0.3, 0.3, True), (0.3, 0.29, False), (0.9, 0.9, True), (0.9, 0.89, False), (0.1, 0.1, True), (0.1, 0.09, False)])
+def test_e09_thresholds(bench: Callable[..., Bench], threshold: float, score: float, hit: bool) -> None:
     b = bench(threshold=threshold)
-    if speaking:
-        b.mouth.begin()
     b.hear(quiet(14), [Frame(0.9, score)], quiet(1))
-    assert (b.listening == "wake") is hit
-    assert (("hush",) in b.mouth.log) is (hit and speaking)
+    assert (b.listening == "wake") is hit and ("hush",) not in b.mouth.log
+
+
+@pytest.mark.parametrize("threshold, scores, hit", [
+    # The last four together have to be 3.5 times the threshold: 1.05
+    (0.3, [0.99], False), (0.3, [0.99, 0.05], False), (0.3, [0.99, 0.07], True), (0.3, [0.07, 0.99], True), (0.3, [0.26] * 6, False), (0.3, [0.27] * 6, True),
+    (0.3, [0.99, 0, 0, 0.07], True), (0.3, [0.99, 0, 0, 0, 0.07], False), (0.3, [0.5, 0, 0.5, 0.06], True), (0.3, [0.5, 0, 0.5, 0.04], False),
+    # 0.35, 0.7, 1.75 and 3.15
+    (0.1, [0.34], False), (0.1, [0.36], True), (0.2, [0.69], False), (0.2, [0.71], True), (0.5, [0.9, 0.84], False), (0.5, [0.9, 0.86], True),
+    (0.9, [0.78] * 6, False), (0.9, [0.79] * 6, True)])
+def test_e09_thresholds_while_jarvis_speaks(bench: Callable[..., Bench], threshold: float, scores: list[float], hit: bool) -> None:
+    """A piece of its own voice can look like the name for a moment. The owner's call does so for longer."""
+    b = bench(threshold=threshold)
+    b.mouth.begin()
+    b.hear(quiet(14), [Frame(0.9, score) for score in scores], quiet(1))
+    assert (b.listening == "wake") is hit and (("hush",) in b.mouth.log) is hit
+
+
+def test_e09_one_score_is_enough_as_soon_as_it_is_silent(bench: Callable[..., Bench]) -> None:
+    b = bench()
+    b.mouth.begin()
+    b.hear(quiet(14), [Frame(0.9, 0.99)], quiet(14))
+    assert b.listening == "" and b.mouth.speaking
+    b.mouth.end()
+    b.hear(quiet(3), [Frame(0.9, 0.3)], quiet(1))
+    assert b.listening == "wake"
 
 
 @pytest.mark.parametrize("sentence, hit", [
@@ -309,7 +336,7 @@ def test_e09_thresholds(bench: Callable[..., Bench], threshold: float, speaking:
 def test_e09_its_own_name(bench: Callable[..., Bench], sentence: str, hit: bool) -> None:
     b = bench()
     b.mouth.begin(sentence)
-    b.hear(quiet(14), [Frame(0.9, 0.99)], quiet(1))
+    b.hear(quiet(14), [Frame(0.9, 0.99)] * 2, quiet(1))
     assert (b.listening == "wake") is hit
 
 
@@ -448,7 +475,7 @@ def test_e02_a_name_that_whisper_spells_its_own_way(bench: Callable[..., Bench],
     b = bench()
     if speaking:
         b.mouth.begin("Once upon a time.")
-    b.hear(quiet(20), talk("jardis", 6), [Frame(0.9, 0.99, "jardis")], talk("open spotify", 9), quiet(11))
+    b.hear(quiet(20), talk("jardis", 5), [Frame(0.9, 0.1, "jardis"), Frame(0.9, 0.99, "jardis")], talk("open spotify", 9), quiet(11))
     wait_until(lambda: b.sent, 5)
     assert b.sent == [sent]
 
@@ -468,7 +495,7 @@ def test_e02_enough_speech_after_the_hit(bench: Callable[..., Bench], frames: in
 
 @pytest.mark.parametrize("frames, command", [(3, False), (8, True)])            # with 4 to 7 it is a question of whether the frames up to the hit count
 def test_e05_while_jarvis_speaks(bench: Callable[..., Bench], frames: int, command: bool) -> None:
-    """Its own voice is still in the room, so only three frames from before the hit are kept and more speech is needed."""
+    """Its own voice is still in the room, so only four frames from before the hit are kept and more speech is needed."""
     b = bench()
     b.mouth.begin("Once upon a time.")
     numbers = b.hear(quiet(14), HEY)
@@ -478,7 +505,7 @@ def test_e05_while_jarvis_speaks(bench: Callable[..., Bench], frames: int, comma
     b.hear(quiet(8))
     if command:
         wait_until(lambda: b.sent == ["open spotify"], 5)
-        assert b.parts.recorded[0][:4] == [numbers[-1] - n for n in (3, 2, 1, 0)]
+        assert b.parts.recorded[0][:5] == [numbers[-1] - n for n in (4, 3, 2, 1, 0)]
 
 
 @pytest.mark.parametrize("words, frames, busy, stops", [
@@ -548,15 +575,37 @@ def called_over_its_voice(b: Bench, frames: int, speaking: bool = True) -> int:
     ("Hey Jarvis, top up my phone.", 0, ["shop."]), ("Hey Jarvis, don't stop.", 0, ["shop."]), ("", 0, ["shop."]),
 ])
 def test_p07_a_second_look(bench: Callable[..., Bench], frames: int, second: str, stops: int, sent: list[str]) -> None:
-    """Over its own voice the recording begins 3 frames before the hit, which can be in the middle of "stop". When little was said and that isn't a stop, Whisper gets
+    """Over its own voice the recording begins 4 frames before the hit, which can be in the middle of "stop". When little was said and that isn't a stop, Whisper gets
     it once more, from 14 frames before the hit on. Only a stop counts then."""
     b = bench()
     b.parts.says += ["shop.", second]
     hit = called_over_its_voice(b, frames)
     first, again = b.parts.recorded
-    assert (first[0], again[0], first[-1]) == (hit - 3, hit - 14, again[-1]) and again == list(range(again[0], again[-1] + 1))
+    assert (first[0], again[0], first[-1]) == (hit - 4, hit - 14, again[-1]) and again == list(range(again[0], again[-1] + 1))
     # So short a word is only sent to Claude after the chime (7.3, step 4).
     assert (b.stops, b.sent, b.mouth.chimes) == (stops, sent if frames > 2 else [], 0 if stops or frames > 2 else 1)
+
+
+@pytest.mark.parametrize("words, certainty, frames", [("shop.", -0.51, 9), ("Let's go and see.", -0.9, 15), ("mumble", -1.5, 9)])
+def test_p07_words_that_may_have_been_a_stop(bench: Callable[..., Bench], words: str, certainty: float, frames: int) -> None:
+    """Sent to Claude, "shop." would begin a request that nobody has made. So the owner says it again, now that Jarvis is silent."""
+    b = bench()
+    b.parts.says += [(words, certainty), "Hey Jarvis, shop."]
+    called_over_its_voice(b, frames)
+    assert (b.stops, b.sent, b.mouth.chimes, b.listening) == (0, [], 1, "wake")
+    b.mouth.end()
+    b.hear(quiet(3), talk(words, 9, max(certainty, -0.9)), quiet(12))
+    wait_until(lambda: b.sent, 5, "the request")
+    assert (b.stops, b.sent, b.mouth.chimes, b.mouth.said) == (0, [words], 1, [])
+
+
+@pytest.mark.parametrize("certainty, frames, speaking", [(-0.45, 9, True), (-0.9, 16, True), (-0.9, 9, False)])
+def test_p07_words_that_count_at_once(bench: Callable[..., Bench], certainty: float, frames: int, speaking: bool) -> None:
+    """Whisper is sure enough, too much was said for a "stop", or Jarvis was silent."""
+    b = bench()
+    b.parts.says += [("What time is it?", certainty), "Hey Jarvis, what time is it?"]
+    called_over_its_voice(b, frames, speaking)
+    assert (b.stops, b.sent, b.mouth.chimes) == (0, ["What time is it?"], 0)
 
 
 @pytest.mark.parametrize("first, frames, speaking", [("Stop.", 9, True), ("shop", 16, True), ("shop", 9, False)])
@@ -912,7 +961,7 @@ def test_e04_no_window_while_something_else_goes_on(bench: Callable[..., Bench])
 
 def test_e04_no_window_while_a_card_is_open(bench: Callable[..., Bench]) -> None:
     b = bench()
-    b.open_card(Level.ASK_CLICK)
+    b.open_card()
     b.voice.request_finished(True)
     b.nothing_for(0.8)
 
@@ -938,7 +987,7 @@ def test_e10_a_reminder_waits_for_a_free_moment(bench: Callable[..., Bench], wha
     elif what == "speaking":
         b.mouth.begin()
     elif what == "card":
-        b.open_card(Level.ASK_CLICK)
+        b.open_card()
     else:
         open_window(b)
     b.voice.announce("A reminder: call the bank.")
@@ -979,14 +1028,6 @@ def test_e07_the_window_opens_after_the_line(bench: Callable[..., Bench]) -> Non
     b.mouth.end()
     assert 0.25 < b.let_time_pass(lambda: b.listening == "answer") < 0.6
     assert b.mouth.chimes == 0
-
-
-def test_e08_no_window_for_a_click(bench: Callable[..., Bench]) -> None:
-    b = bench()
-    b.open_card(Level.ASK_CLICK)
-    b.nothing_for(0.8)
-    b.hear(talk("yes", 6), quiet(11))
-    assert b.answers == [] and b.parts.recorded == []
 
 
 YES = ("card-1", "yes")
@@ -1056,18 +1097,16 @@ def test_e07_the_tail_of_the_wake_word_never_agrees(bench: Callable[..., Bench])
     assert b.answers == [] and b.listening == "" and all(numbers[-2] not in r for r in b.parts.recorded)
 
 
-@pytest.mark.parametrize("level", [Level.ASK, Level.ASK_CLICK])
-def test_e08_hey_jarvis_yes(bench: Callable[..., Bench], level: Level) -> None:
+def test_e08_hey_jarvis_yes(bench: Callable[..., Bench]) -> None:
     b = bench()
-    b.open_card(level)
-    if level is Level.ASK:
-        b.hear(quiet(ANSWER + 1))
+    b.open_card()
+    b.hear(quiet(ANSWER + 1))
     numbers = b.hear(quiet(14), HEY, quiet(7))
     assert b.listening == "answer" and b.mouth.chimes == 1
     b.hear(talk("yes", 5), quiet(11))
     wait_until(lambda: b.parts.recorded and b.listening == "", 5)
     assert min(b.parts.recorded[0]) > numbers[14 + len(HEY) - 1] + 6
-    assert (b.answers, b.mouth.said) == (([YES], []) if level is Level.ASK else ([], [CLICK]))
+    assert (b.answers, b.mouth.said) == ([YES], [])
 
 
 @pytest.mark.parametrize("words", ["yes", "yes go ahead", "no"])
@@ -1187,10 +1226,6 @@ def test_e19_with_the_voice_off_its_sentences_are_hints(bench: Callable[..., Ben
     b.open_card()
     b.hear(talk("maybe", 6), quiet(11))
     b.let_time_pass(lambda: [e["text"] for e in b.events if e["type"] == "hint"] == [SORRY, YES_OR_NO])
-    b.voice.card_closed()
-    b.open_card(Level.ASK_CLICK, "card-2")
-    b.hear(quiet(14), HEY, quiet(7), talk("yes", 6), quiet(11))
-    b.let_time_pass(lambda: [e["text"] for e in b.events if e["type"] == "hint"] == [SORRY, YES_OR_NO, CLICK])
     assert b.mouth.said == [] and b.answers == []
 
 

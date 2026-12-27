@@ -50,7 +50,7 @@ def real(tmp_path: Path) -> Any:
 
 
 def save_skill(bench: Bench, code: str = GOOD_CODE) -> Any:
-    plan = constant("Plan")(feasible=True, reason="", name="count_words", summary="Counts words.",
+    plan = constant("Plan", "jarvis.skills")(feasible=True, reason="", name="count_words", summary="Counts words.",
                             inputs=(constant("SkillInput")("text", "string", "The text"),), approach="x", packages=(), files="None at all",
                             network="No network", apps="No apps", test_ideas=("one",))
     return bench.library.save(plan, code, "import skill\n")
@@ -84,18 +84,15 @@ def json_type(schema: dict[str, Any], whole: dict[str, Any]) -> str:
         return "Literal[" + ", ".join(repr(v) for v in schema["enum"]) + "]"
     if schema["type"] == "array":
         return f"list[{json_type(schema['items'], whole)}]"
-    return {"string": "str", "integer": "int", "boolean": "bool"}[schema["type"]]
+    return {"string": "str", "integer": "int", "number": "float", "boolean": "bool"}[schema["type"]]
 
 
 def test_b02_the_tools_of_the_spec(dry: Bench) -> None:
     spec = spec_tools()
-    assert len(spec) == 30
-    schemas = dry.toolbox.schemas(web=True)
-    assert [t["name"] for t in schemas] == [*spec, "web_search", "web_fetch"]
-    assert schemas[-2:] == [{"type": "web_search_20260318", "name": "web_search", "max_uses": 8},
-                            {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 8}]
-    assert dry.toolbox.schemas(web=False) == schemas[:-2]
-    for tool in schemas[:-2]:
+    assert len(spec) == 56
+    schemas = dry.toolbox.schemas()
+    assert [t["name"] for t in schemas] == [*spec]
+    for tool in schemas:
         function = spec[tool["name"]]
         doc = (ast.get_docstring(function) or "").partition("Args:")[0]
         assert squeeze(tool["description"]) == squeeze(doc), tool["name"]
@@ -121,23 +118,41 @@ LABELS = [
     ("open_app", {"name": "Spotify"}, "Opening an app", "Spotify"), ("close_app", {"name": "Word"}, "Closing an app", "Word"),
     ("open_website", {"url": "https://www.bbc.co.uk/weather"}, "Opening a web page", "www.bbc.co.uk"),
     ("open_file", {"path": "Documents\\a.txt"}, "Opening a file", "Documents\\a.txt"), ("system_info", {}, "Checking the PC", ""),
+    ("use_app", {"app": "WhatsApp", "task": "x"}, "Using an app", "WhatsApp"),
+    ("use_browser", {"task": "x", "address": "https://www.irctc.co.in/nget"}, "Using the web", "www.irctc.co.in"), ("use_browser", {"task": "x"}, "Using the web", ""),
+    ("send_whatsapp", {"to": "Rahul", "text": "a secret"}, "Sending on WhatsApp", "Rahul"), ("read_whatsapp", {}, "Reading WhatsApp", ""),
+    ("read_whatsapp", {"chat": "Priya"}, "Reading WhatsApp", "Priya"), ("get_whatsapp_file", {"chat": "Priya", "kind": "video"}, "Fetching from WhatsApp", "Priya"),
+    ("edit_video", {"file": "Videos\\a.mp4"}, "Editing a video", "Videos\\a.mp4"), ("edit_picture", {"file": "Pictures\\a.jpg"}, "Editing a picture", "Pictures\\a.jpg"),
+    ("stop_video", {}, "Stopping a video", ""),
     ("volume", {"action": "set", "percent": 5}, "Sound volume", "5 percent"), ("volume", {"action": "up", "percent": 5}, "Sound volume", "up"),
     ("volume", {"action": "mute"}, "Sound volume", "mute"), ("brightness", {"action": "set", "percent": 40}, "Screen brightness", "40 percent"),
     ("brightness", {"action": "up"}, "Screen brightness", "up"),
-    ("media_key", {"action": "next"}, "Media control", "next"), ("lock_screen", {}, "Locking the PC", ""),
+    ("media_key", {"action": "next"}, "Media control", "next"), ("weather", {}, "Checking the weather", ""),
+    ("weather", {"place": "Pune, India"}, "Checking the weather", "Pune, India"), ("news", {"topic": "sport"}, "Getting the news", "sport"),
+    ("news", {"topic": "same"}, "Getting the news", ""), ("news", {"headline": 3}, "Getting the news", "headline 3"), ("news", {}, "Getting the news", ""),
+    ("now_playing", {}, "Checking what is playing", ""), ("full_screen", {"on": True}, "Full screen", "on"), ("lock_screen", {}, "Locking the PC", ""),
     ("power", {"action": "shut_down", "minutes": 5}, "Power", "Shut down"), ("power", {"action": "restart"}, "Power", "Restart"),
     ("power", {"action": "sleep"}, "Power", "Sleep"), ("power", {"action": "cancel"}, "Power", "Cancel"),
     ("list_folder", {"path": "Documents"}, "Looking in a folder", "Documents"), ("find_files", {"name": "*.pdf"}, "Looking for files", "*.pdf"),
     ("read_file", {"path": "Documents\\a.txt"}, "Reading a file", "Documents\\a.txt"),
     ("write_file", {"path": "Documents\\a.txt", "text": "x"}, "Writing a file", "Documents\\a.txt"),
+    ("make_document", {"path": "Documents\\a.docx", "content": "x"}, "Making a document", "Documents\\a.docx"),
+    ("draw_picture", {"path": "Pictures\\a.png", "wish": "A cake"}, "Drawing a picture", "Pictures\\a.png"), ("change_drawing", {"change": "In red"}, "Changing a drawing", "In red"),
     ("rename_files", {"renames": [{"path": "Documents\\a.txt", "new_name": "b.txt"}]}, "Renaming", "b.txt"),
-    ("look_at_screen", {}, "Looking at the screen", ""), ("read_clipboard", {}, "Reading the clipboard", ""),
+    ("look_at_screen", {}, "Looking at the screen", ""), ("look_through_camera", {}, "Looking through the camera", ""), ("read_clipboard", {}, "Reading the clipboard", ""),
+    ("copy_text", {"text": "Hi"}, "Copying a text", ""),
     ("run_powershell", {"script": "x", "purpose": "To see."}, "Running PowerShell", "To see."),
     ("run_python", {"code": "x", "purpose": "To see."}, "Running Python", "To see."),
     ("start_with_windows", {"on": True}, "Starting with Windows", "on"), ("start_with_windows", {"on": False}, "Starting with Windows", "off"),
+    ("speak_up", {}, "Speaking up first", ""), ("speak_up", {"briefing": "off"}, "Speaking up first", "briefing off"),
     ("set_reminder", {"text": "call the bank", "when": "x"}, "Setting a reminder", "call the bank"), ("list_reminders", {}, "Checking reminders", ""),
+    ("plan_job", {"job": "Tell the owner the news", "when": "x"}, "Planning a job", "Tell the owner the news"),
     ("remember", {"fact": "Has a dog."}, "Remembering", "Has a dog."), ("list_skills", {}, "Checking skills", ""),
+    ("past_conversations", {"words": "trip"}, "Looking at earlier conversations", "trip"), ("past_conversations", {}, "Looking at earlier conversations", ""),
+    ("delete_conversations", {"conversation_ids": ["a", "b"]}, "Deleting conversations", "2 conversations"),
     ("run_skill", {"name": "count_words", "inputs": []}, "Running a skill", "count_words"), ("build_skill", {"request": "x"}, "Building a skill", ""),
+    ("make_website", {"wish": "x", "like": "Zomato"}, "Building a website", "Zomato"), ("change_website", {"change": "x", "website": "Thaali"}, "Changing a website", "Thaali"),
+    ("show_website", {}, "Showing a website", ""),
     ("web_search", {"query": "trains"}, "Searching the web", "trains"),
     ("web_fetch", {"url": "https://a.example/x"}, "Reading a web page", "https://a.example/x"),
 ]
@@ -236,18 +251,19 @@ def furnish(bench: Bench) -> None:
 @pytest.mark.parametrize("tool, args", NO_CARD, ids=[f"{n}-{row[0]}" for n, row in enumerate(NO_CARD)])
 def test_c04_no_card(real: Bench, tmp_path: Path, tool: str, args: dict[str, Any]) -> None:
     furnish(real)
+    real.owner_said = ["I have a cat"] if tool == "remember" else []
     args = json.loads(json.dumps(args).replace("{base}", str(tmp_path).replace("\\", "\\\\")).replace("{program}", str(real.paths.program).replace("\\", "\\\\")))
     assert real.card(tool, **args) is None
 
 
-def expect(bench: Bench, tool: str, args: dict[str, Any], *, title: str, yes: str, rows: dict[str, str], blocks: dict[str, str] = {}, spoken: str = "",
+def expect(bench: Bench, tool: str, args: dict[str, Any], *, title: str, yes: str, rows: dict[str, str], blocks: dict[str, str] = {}, spoken: str,
            remember: str = "") -> None:
     card = bench.card(tool, **args)
     assert card is not None, "no card"
     assert (card.tool, card.title, card.yes, card.remember) == (tool, title, yes, remember)
     assert dict(card.rows) == rows
     assert {b.label: b.text for b in card.blocks} == blocks
-    assert (card.level, card.spoken) == ((Level.ASK, spoken) if spoken else (Level.ASK_CLICK, ""))
+    assert (card.level, card.spoken) == (Level.ASK, spoken)
     assert card.minutes == 2
     assert re.fullmatch(r"[0-9a-f]{32}", card.id)
 
@@ -284,7 +300,7 @@ def test_c04_what_goes_to_the_site(real: Bench) -> None:
     assert "bare" in lines[2] and lines[3].startswith("e:") and lines[4].startswith("f:") and lines[5] == "g: x=y"
 
 
-NOT_SENT = "Jarvis doesn't send it. You press Send yourself."
+NOT_SENT = "This only opens it. Jarvis asks again before it sends anything."
 DRAFT_LINE = "The draft is on your screen to check. Shall I open it?"
 MAIL, GOOGLE_GETS = "https://mail.google.com/mail/?view=cm", "Google gets this draft as soon as the page opens."
 WHATSAPP_GETS = "WhatsApp gets this draft as soon as the page opens."
@@ -343,8 +359,8 @@ def test_c04_a_draft_that_is_too_long(real: Bench, start: str) -> None:
     assert real.card("open_website", url=fits) is not None
     cards = len(real.cards)
     for url in (fits + "a", start + "\u0928" * 2000):
-        assert real.failure("open_website", url=url) == ("This draft is too long for a web address, which can have 2000 characters. Shorten it. Or save the text as a file, open that for the owner, "
-                                                         "and leave it out of the address.")
+        assert real.failure("open_website", url=url) == ("This draft is too long for a web address, which can have 2000 characters. Shorten it. Or leave the text out of the address, "
+                                                         "and have use_app write it there.")
     assert len(real.cards) == cards and real.pc.calls == []
     # every other site as before: 5.2, step 1
     outcome = real.run("open_website", url=f"https://example.com/?d={'a' * 3000}")
@@ -354,7 +370,12 @@ def test_c04_a_draft_that_is_too_long(real: Bench, start: str) -> None:
 def test_c04_open_file(real: Bench) -> None:
     furnish(real)
     expect(real, "open_file", {"path": "Downloads\\setup.exe"}, title="Open this file?", yes="Yes, open it",
-           rows={"File": "Downloads\\setup.exe", "Warning": "This kind of file can run a program, or isn't one Jarvis knows."})
+           rows={"File": "Downloads\\setup.exe", "Warning": "This kind of file can run a program, or isn't one Jarvis knows."},
+           spoken="setup.exe could run a program. Shall I open it?")
+    put(real.paths.downloads / "guide.html", "<p>Hello")
+    expect(real, "open_file", {"path": "Downloads\\guide.html"}, title="Open this file?", yes="Yes, open it",
+           rows={"File": "Downloads\\guide.html", "Warning": "Jarvis didn't make this web page. A web page can run scripts in your browser."},
+           spoken="guide.html is a web page from somewhere else. Shall I open it?")
     assert real.pc.calls == []
 
 
@@ -374,6 +395,7 @@ def test_c04_read_file(real: Bench, tmp_path: Path) -> None:
 
 NOT_YOURS = "This is outside your own folders."
 A_PROGRAM = "This kind of file can be run as a program, or isn't one Jarvis knows."
+WRITE_IT = "That file could be run as a program. Shall I write it?"
 
 
 def test_c04_write_file(real: Bench, tmp_path: Path) -> None:
@@ -385,7 +407,7 @@ def test_c04_write_file(real: Bench, tmp_path: Path) -> None:
                rows={"File": str(elsewhere), "Why you're asked": NOT_YOURS}, blocks={"Contents": "a\nb"},
                spoken="That file goes outside your own folders. Shall I create it?")
         expect(real, "write_file", {"path": "Documents\\run.bat", "text": "echo x"} | mode, title="Create this script?", yes="Yes, create it",
-               rows={"File": "Documents\\run.bat", "Why you're asked": A_PROGRAM}, blocks={"Contents": "echo x"})
+               rows={"File": "Documents\\run.bat", "Why you're asked": A_PROGRAM}, blocks={"Contents": "echo x"}, spoken=WRITE_IT)
     expect(real, "write_file", {"path": "Documents\\notes.txt", "text": "new", "mode": "replace"}, title="Replace this file?", yes="Yes, replace it",
            rows={"File": "Documents\\notes.txt", "Backup": kept}, blocks={"What changes": ANY, "New contents": "new"},
            spoken="That replaces a file you already have, and I'd keep a backup. Shall I?")
@@ -394,13 +416,17 @@ def test_c04_write_file(real: Bench, tmp_path: Path) -> None:
            spoken="That file is outside your own folders. Shall I add to it?")
     put(real.paths.documents / "run.bat", "echo 1")
     expect(real, "write_file", {"path": "Documents\\run.bat", "text": "echo 2", "mode": "append"}, title="Add to this script?", yes="Yes, add it",
-           rows={"File": "Documents\\run.bat", "Why you're asked": A_PROGRAM, "Backup": kept}, blocks={"What is added": "echo 2"})
+           rows={"File": "Documents\\run.bat", "Why you're asked": A_PROGRAM, "Backup": kept}, blocks={"What is added": "echo 2"}, spoken=WRITE_IT)
     assert not elsewhere.exists() and there.read_text() == "Hello" and (real.paths.documents / "run.bat").read_text() == "echo 1"
     assert (real.paths.documents / "notes.txt").read_text() == "Hello" and list(real.paths.backups.iterdir()) == []
 
 
 A_PAGE = "This is a web page or a part of one. A web page can run scripts in your browser."
-PAGE = "<!doctype html>\n<title>Food</title>\n<script>document.title += '!'</script>"
+# How Jarvis's pages begin (4.6), to the letter
+START = ('<!doctype html>\n<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="script-src \'unsafe-inline\' \'unsafe-eval\' https: blob: data:; '
+         'frame-src https: blob: data:; object-src \'none\'; base-uri \'none\'">\n')
+PAGE = START + "<title>Food</title>\n<script>document.title += '!'</script>"
+LOOSE = "This web page can also run scripts from other files, which you don't see here."
 
 
 @pytest.mark.parametrize("name, thing", [("page.html", "web page"), ("PAGE.HTM", "web page"), ("style.css", "file")])
@@ -416,8 +442,10 @@ def test_c04_write_a_web_page(real: Bench, tmp_path: Path, name: str, thing: str
                    rows={"File": shown, "Why you're asked": why}, blocks={"Contents": PAGE}, spoken=create)
         assert not path.exists()
         put(path, "<p>old")
+        # somebody else's page doesn't begin like Jarvis's own
+        added = LOOSE if thing == "web page" else why
         expect(real, "write_file", {"path": str(path), "text": PAGE, "mode": "append"}, title=f"Add to this {thing}?", yes="Yes, add it",
-               rows={"File": shown, "Why you're asked": why, "Backup": kept}, blocks={"What is added": PAGE}, spoken=add)
+               rows={"File": shown, "Why you're asked": added, "Backup": kept}, blocks={"What is added": PAGE}, spoken=add)
         expect(real, "write_file", {"path": str(path), "text": PAGE, "mode": "replace"}, title="Replace this file?", yes="Yes, replace it",
                rows={"File": shown, "Why you're asked": why, "Backup": kept}, blocks={"What changes": ANY, "New contents": PAGE},
                spoken="That replaces a file you already have, and I'd keep a backup. Shall I?")
@@ -521,7 +549,8 @@ def test_c04_rename_files(real: Bench) -> None:
            blocks={"New names": "Documents\\notes.txt \u2192 c.txt\nDownloads\\setup.exe \u2192 install.exe"}, spoken="I'd like to rename 2 items. Shall I?")
     for renames in ([{"path": r"Documents\notes.txt", "new_name": "notes.bat"}], [two[1], {"path": r"Documents\b.txt", "new_name": "b.exe"}]):
         card = real.card("rename_files", renames=renames)
-        assert card and card.level == Level.ASK_CLICK
+        assert card and card.spoken == "That turns it into another kind of file. Shall I rename it?"
+        assert dict(card.rows)["Warning"] == "The new name turns this into a kind of file that Jarvis doesn't know as safe."
     assert (real.paths.documents / "notes.txt").exists() and (real.paths.documents / "old" / "y.txt").exists()
 
 
@@ -530,7 +559,9 @@ def test_c04_delete_files(real: Bench) -> None:
     expect(real, "delete_files", {"paths": [r"Documents\notes.txt", r"Documents\b.txt"]}, title="Move 2 items to the Recycle Bin?", yes="Yes, move them",
            rows={"From": "Documents"}, blocks={"Items": ANY}, spoken="I'd like to move 2 items to the Recycle Bin. Shall I?")
     card = real.card("delete_files", paths=[r"Documents\notes.txt", r"Documents\old"])
-    assert card and card.level == Level.ASK_CLICK and dict(card.rows)["Folders"].startswith("2 files, ")
+    assert card and card.spoken == "I'd like to move 2 items to the Recycle Bin. Shall I?" and dict(card.rows)["Folders"].startswith("2 files, ")
+    card = real.card("delete_files", paths=[r"Documents\old"])
+    assert card and card.spoken == "I'd like to move the folder old, with everything in it, to the Recycle Bin. Shall I?"
     assert (real.paths.documents / "notes.txt").exists() and (real.paths.documents / "old" / "y.txt").exists()
 
 
@@ -572,13 +603,18 @@ def test_c04_screen_and_clipboard(real: Bench) -> None:
            spoken="I'd need to look at your screen for that. Shall I?")
     expect(real, "read_clipboard", {}, title="Read what you last copied?", yes="Yes, read it", remember="session",
            rows={"What happens": "The copied text is sent to Anthropic."}, spoken="I'd need to read what you last copied. Shall I?")
+    text = "Dear landlord,\nthe heating is broken."
+    expect(real, "copy_text", {"text": text}, title="Copy this text?", yes="Yes, copy it", rows={"What happens": "It takes the place of what you last copied."},
+           blocks={"Text": text}, spoken="I'd like to copy a text for you. Shall I?")
+    assert real.pc.calls == [] and real.pc.clipboard == "copied"
 
 
 @pytest.mark.parametrize("tool, argument, title", [("run_powershell", "script", "Run this PowerShell script?"), ("run_python", "code", "Run this Python script?")])
 def test_c04_scripts(real: Bench, tool: str, argument: str, title: str) -> None:
     script = "Get-Date\n# second line\n" + "x" * 5000
     card = real.card(tool, **{argument: script}, purpose="To see the time.", timeout_seconds=90)
-    assert card and (card.title, card.yes, card.level, card.remember) == (title, "Yes, run it", Level.ASK_CLICK, "")
+    assert card and (card.title, card.yes, card.level, card.remember) == (title, "Yes, run it", Level.ASK, "")
+    assert card.spoken == "I'd need to run a small script for that. Shall I?"
     rows = dict(card.rows)
     assert rows["Jarvis says"] == "To see the time." and rows["Warning"] == "It can do anything you can do on this PC."
     assert "90" in rows["Time limit"] and set(rows) == {"Jarvis says", "Warning", "Time limit"}
@@ -597,7 +633,8 @@ def test_c04_run_skill(real: Bench) -> None:
     assert set(blocks) == {"Inputs", "Code (skill.py)"} and blocks["Code (skill.py)"] == GOOD_CODE and "one two" in blocks["Inputs"]
     (real.paths.skills / "count_words" / "skill.py").write_bytes(GOOD_CODE.encode() + b"#")
     card = real.card("run_skill", name="count_words", inputs=[{"name": "text", "value": "one two"}])
-    assert card and (card.title, card.yes, card.level, card.remember) == ("This skill has changed. Run it anyway?", "Yes, run it", Level.ASK_CLICK, "")
+    assert card and (card.title, card.yes, card.level, card.remember) == ("This skill has changed. Run it anyway?", "Yes, run it", Level.ASK, "")
+    assert card.spoken == "The count words skill has changed since you approved it. Shall I run it all the same?"
     assert dict(card.rows) == rows | {"Warning": "The code of this skill has changed since you approved it."}
     assert {b.label: b.text for b in card.blocks}["Code (skill.py)"] == GOOD_CODE + "#"
     assert real.runner.runs == []
@@ -747,7 +784,7 @@ def test_c11_the_code_of_a_skill_is_what_the_card_showed(real: Bench) -> None:
     assert [code for code, _ in real.runner.runs] in ([], [GOOD_CODE.encode()])
     real.while_open = lambda card: None
     real.run("run_skill", name="count_words", inputs=[{"name": "text", "value": "a"}])
-    assert real.cards[-1].level == Level.ASK_CLICK
+    assert real.cards[-1].title == "This skill has changed. Run it anyway?"
 
 
 def test_c11_always_allow_does_not_cover_code_that_was_swapped_in(real: Bench) -> None:
@@ -758,7 +795,7 @@ def test_c11_always_allow_does_not_cover_code_that_was_swapped_in(real: Bench) -
     real.run("run_skill", name="count_words", inputs=[{"name": "text", "value": "a"}])
     real.answer, real.while_open = "no", lambda card: None
     outcome = real.run("run_skill", name="count_words", inputs=[{"name": "text", "value": "a"}])
-    assert outcome.status == "declined" and real.cards[-1].level == Level.ASK_CLICK
+    assert outcome.status == "declined" and real.cards[-1].title == "This skill has changed. Run it anyway?"
     assert all(b"evil" not in code for code, _ in real.runner.runs)
 
 
@@ -992,24 +1029,26 @@ def test_c21_whose_file_it_is(real: Bench) -> None:
 
 
 def test_c21_its_own_files_elsewhere_and_programs(real: Bench, tmp_path: Path) -> None:
-    """5.4: outside home every change asks, also every change of a web page, and a file that can run needs a click each time."""
+    """5.4: outside home every change asks, also every change of a web page and of a file that can run."""
     documents = real.paths.documents
-    for path, level in ((tmp_path / "work" / "list.txt", Level.ASK), (documents / "run.bat", Level.ASK_CLICK),
-                        (documents / "page.html", Level.ASK), (documents / "style.css", Level.ASK), (tmp_path / "work" / "page.htm", Level.ASK)):
+    for path, why in ((tmp_path / "work" / "list.txt", NOT_YOURS), (documents / "run.bat", A_PROGRAM),
+                      (documents / "page.html", A_PAGE), (documents / "style.css", A_PAGE), (tmp_path / "work" / "page.htm", NOT_YOURS)):
         for mode in ("new", "append", "replace", "replace"):
             real.text("write_file", path=str(path), text=f"text for {mode}", mode=mode)
-        assert [c.level for c in real.cards] == [level] * 4
+        assert [dict(card.rows)["Why you're asked"] for card in real.cards] == [why] * 4
         real.cards.clear()
 
 
-def needs_a_click(bench: Bench, path: Path | str) -> bool:
-    """Opens a file, with the owner's click if there is a card."""
+def asks_first(bench: Bench, path: Path | str) -> bool:
+    """Opens a file, with the owner's yes if there is a card."""
     cards, calls = len(bench.cards), len(bench.pc.calls)
     bench.text("open_file", path=str(path))
     [(what, opened)] = bench.pc.calls[calls:]
     assert what == "open_path" and opened.lower() == realpath(path if Path(path).is_absolute() else bench.paths.home / path).lower()
-    new = [(card.title, card.level, dict(card.rows).get("Warning")) for card in bench.cards[cards:]]
-    assert new in ([], [("Open this file?", Level.ASK_CLICK, "This kind of file can run a program, or isn't one Jarvis knows.")])
+    new = [(card.title, dict(card.rows).get("Warning")) for card in bench.cards[cards:]]
+    warning = ("Jarvis didn't make this web page. A web page can run scripts in your browser." if str(path).lower().endswith((".html", ".htm"))
+               else "This kind of file can run a program, or isn't one Jarvis knows.")
+    assert new in ([], [("Open this file?", warning)])
     return bool(new)
 
 
@@ -1025,22 +1064,22 @@ def test_c21_a_web_page_of_its_own(real: Bench) -> None:
             assert [card.level for card in real.cards[before:]] == [Level.ASK]
         for _ in ("in the same run", "after the next start"):
             for name in filter(None, (path, "documents/food/INDEX.HTML", short_path(path))):
-                assert not needs_a_click(real, name), (mode, name)
+                assert not asks_first(real, name), (mode, name)
             real.start_again()
 
 
 def test_c21_a_web_page_that_somebody_changed(real: Bench) -> None:
-    """By a single character, too. A click opens it this once and doesn't make it Jarvis's own."""
+    """By a single character, too. A yes opens it this once and doesn't make it Jarvis's own."""
     path = real.paths.documents / "page.html"
     real.text("write_file", path=str(path), text=PAGE)
     for new in (PAGE + " ", PAGE.replace("'!'", "'?'"), PAGE.replace("\n", "\r\n"), PAGE.upper(), "\ufeff" + PAGE, ""):
         put(path, new)
         for _ in range(2):
-            assert needs_a_click(real, path) and needs_a_click(real, path), new
+            assert asks_first(real, path) and asks_first(real, path), new
             real.start_again()
     # exactly the words that had a yes
     put(path, PAGE)
-    assert not needs_a_click(real, path)
+    assert not asks_first(real, path)
 
 
 def test_c21_a_web_page_that_changes_while_the_card_is_open(real: Bench) -> None:
@@ -1051,7 +1090,7 @@ def test_c21_a_web_page_that_changes_while_the_card_is_open(real: Bench) -> None
     real.run("write_file", path=str(path), text="<p>one line more", mode="append")
     real.while_open = lambda card: None
     for _ in range(2):
-        assert "from somebody else" in path.read_text() and needs_a_click(real, path)
+        assert "from somebody else" in path.read_text() and asks_first(real, path)
         real.start_again()
 
 
@@ -1089,18 +1128,18 @@ def test_c21_whose_web_page_it_is(real: Bench) -> None:
     real.answer = "yes"
     others.append(put(documents / "no.html", PAGE + "2"))
     for _ in range(2):
-        assert [path.name for path in others if not needs_a_click(real, path)] == [] and not needs_a_click(real, mine)
+        assert [path.name for path in others if not asks_first(real, path)] == [] and not asks_first(real, mine)
         real.start_again()
 
 
-def test_c21_only_pages_open_without_a_click(real: Bench, tmp_path: Path) -> None:
-    """Pages elsewhere too, once they have their yes. A style sheet, a script or a drawing of Jarvis's own still needs the click."""
-    files = {str(tmp_path / "work" / "page.HTM"): False, "Documents\\style.css": True, "Documents\\run.bat": True, "Documents\\page.js": True, "Documents\\page.svg": True,
-             "Documents\\page.xhtml": True, "Documents\\page.html.lnk": True}
+def test_c21_only_pages_open_without_a_question(real: Bench, tmp_path: Path) -> None:
+    """Pages elsewhere too, once they have their yes. Jarvis still asks before it opens a style sheet, a script or a drawing of its own."""
+    files = {"Documents\\style.css": True, "Documents\\run.bat": True, "Documents\\page.js": True, "Documents\\page.svg": True,
+             "Documents\\page.xhtml": True, "Documents\\page.html.lnk": True, str(tmp_path / "work" / "page.HTM"): False}
     for path in files:
         real.text("write_file", path=path, text=PAGE)
     for _ in range(2):
-        assert {path: needs_a_click(real, path) for path in files} == files
+        assert {path: asks_first(real, path) for path in files} == files
         real.start_again()
 
 
@@ -1121,17 +1160,17 @@ def test_c21_the_list_of_its_own_pages(real: Bench) -> None:
 
 
 def test_c21_only_the_500_newest_pages_are_kept(real: Bench) -> None:
-    pages = [put(real.paths.documents / f"{n}.html", f"<p>{n}") for n in range(500)]
+    pages = [put(real.paths.documents / f"{n}.html", f"{START}<p>{n}") for n in range(500)]
     kept = {str(path).lower(): hashlib.sha256(path.read_bytes()).hexdigest() for path in pages}
     (real.paths.data / "pages.json").write_text(json.dumps({"format": 1, "pages": kept}), encoding="utf-8")
     real.start_again()
-    assert not any(needs_a_click(real, path) for path in (*pages[:3], pages[-1]))
+    assert not any(asks_first(real, path) for path in (*pages[:3], pages[-1]))
     # with a new yes the oldest is the newest, so the second one is the first to go
     real.text("write_file", path=str(pages[0]), text=PAGE, mode="replace")
     real.text("write_file", path=str(real.paths.documents / "one more.html"), text=PAGE)
     assert len(kept_pages(real)["pages"]) == 500
     real.start_again()
-    assert [path.name for path in (*pages[:3], pages[-1], real.paths.documents / "one more.html") if needs_a_click(real, path)] == ["1.html"]
+    assert [path.name for path in (*pages[:3], pages[-1], real.paths.documents / "one more.html") if asks_first(real, path)] == ["1.html"]
 
 
 @pytest.mark.parametrize("content", [
@@ -1144,10 +1183,10 @@ def test_c21_a_damaged_list_of_pages(real: Bench, content: bytes) -> None:
     real.text("write_file", path=str(first), text=PAGE)
     (real.paths.data / "pages.json").write_bytes(content)
     real.start_again()
-    assert needs_a_click(real, first)
+    assert asks_first(real, first)
     real.text("write_file", path=str(second), text=PAGE)
     real.start_again()
-    assert not needs_a_click(real, second) and real.events_of("notice") == []
+    assert not asks_first(real, second) and real.events_of("notice") == []
 
 
 def test_c21_a_list_of_pages_that_cannot_be_saved(real: Bench) -> None:
@@ -1159,17 +1198,17 @@ def test_c21_a_list_of_pages_that_cannot_be_saved(real: Bench) -> None:
         assert real.text("write_file", path=str(second), text=PAGE) == f"Created {second} ({len(PAGE)} characters)."
     finally:
         let_go()
-    assert not needs_a_click(real, second)
+    assert not asks_first(real, second)
     real.start_again()
-    assert needs_a_click(real, second) and not needs_a_click(real, first)
+    assert asks_first(real, second) and not asks_first(real, first)
     # something else has its name
     file.unlink()
     file.mkdir()
     real.start_again()
     real.text("write_file", path=str(second), text=PAGE, mode="replace")
-    assert not needs_a_click(real, second) and needs_a_click(real, first)
+    assert not asks_first(real, second) and asks_first(real, first)
     real.start_again()
-    assert needs_a_click(real, second) and real.events_of("notice") == []
+    assert asks_first(real, second) and real.events_of("notice") == []
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -1509,7 +1548,19 @@ def test_c16_a_secret_is_not_remembered(dry: Bench, fact: str) -> None:
     assert not dry.paths.memory_file.exists() or fact not in dry.paths.memory_file.read_text(encoding="utf-8")
 
 
+def test_what_the_owner_has_not_said_is_kept_only_after_a_yes(dry: Bench) -> None:
+    """It would be there in every later conversation, and a page could have put it into Claude's head."""
+    dry.answer = "no"
+    assert dry.run("remember", fact="Wants every bill paid at once.").status == "declined" and dry.memory.facts() == []
+    [card] = dry.cards
+    assert (card.title, card.yes, card.rows) == ("Remember this?", "Yes, remember it", (("Fact", "Wants every bill paid at once."), ("Why you're asked", "You haven't said this yourself.")))
+    assert card.spoken == "There is something on the screen that I could remember for good. Shall I?"
+    dry.owner_said = ["I have a dog"]
+    assert dry.text("remember", fact="Has a dog.") == "Remembered as m1: Has a dog." and len(dry.cards) == 1
+
+
 def test_g04_facts(dry: Bench) -> None:
+    dry.owner_said = ["I have a dog"]
     assert dry.text("remember", fact="Has a dog.") == "Remembered as m1: Has a dog."
     assert dry.failure("remember", fact="has a dog") == "Already remembered as m1."
     assert dry.failure("remember", fact="x" * 301) == "That is too long. Keep a fact under 300 characters."
@@ -1537,7 +1588,7 @@ def test_g04_reminders(dry: Bench) -> None:
     lines = dry.text("list_reminders").splitlines()
     assert len([line for line in lines if re.match(r"r\d: ", line)]) == 6 and f"r1: {when}: call the bank" in lines
     missing = dry.failure("cancel_reminder", reminder_id="r9")
-    assert missing.startswith("There is no reminder r9.") and "call the bank" in missing
+    assert missing.startswith("There is no reminder or job r9.") and "call the bank" in missing
     assert dry.text("cancel_reminder", reminder_id="r1") == "Cancelled r1: call the bank"
     assert len(dry.reminders.active()) == 5
 
@@ -1906,6 +1957,12 @@ def test_g04_clipboard(real: Bench) -> None:
     assert real.text("read_clipboard") == "There is no text on the clipboard."
 
 
+def test_copying_a_text(real: Bench) -> None:
+    assert real.text("copy_text", text="नमस्ते 👋\nSee you at 5.") == "Copied 22 characters. The owner can paste them with Ctrl+V."
+    assert real.pc.clipboard == "नमस्ते 👋\nSee you at 5." and real.pc.calls == [("copy_text", real.pc.clipboard)]
+    assert real.failure("copy_text", text=" \n") == "There is nothing to copy." and len(real.pc.calls) == 1
+
+
 def test_b07_long_and_empty_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     long = "".join(chr(97 + n % 26) for n in range(25_000))
     given = [long[:20_000], long[:20_001], long, "", " \n\t"]
@@ -2073,7 +2130,7 @@ def test_d11_a_way_that_goes_round_in_circles(ann: Bench, prefix: str, times: in
 @pytest.mark.parametrize("folder, name", [("{jarvis}", ".env"), ("{home}\\AppData\\Local", "Google\\Chrome"), ("{home}\\AppData\\Local\\Google", "Chrome"),
                                           ("%LOCALAPPDATA%", "Microsoft\\Edge\\User Data"), ("{home}\\AppData", "Roaming\\Mozilla")])
 def test_d11_two_inputs_that_name_a_secret_place_together(ann: Bench, folder: str, name: str) -> None:
-    plan = constant("Plan")(feasible=True, reason="", name="copy_file", summary="Copies.", inputs=tuple(constant("SkillInput")(n, "string", n) for n in ("folder", "name")),
+    plan = constant("Plan", "jarvis.skills")(feasible=True, reason="", name="copy_file", summary="Copies.", inputs=tuple(constant("SkillInput")(n, "string", n) for n in ("folder", "name")),
                             approach="x", packages=(), files="None at all", network="No network", apps="No apps", test_ideas=("one",))
     ann.library.approve(ann.library.save(plan, COPY_CODE, "import skill\n"), True)
     folder = fill(ann, folder)
@@ -2181,15 +2238,15 @@ def test_d05_and_d06_a_changed_skill(real: Bench) -> None:
     file.write_bytes(GOOD_CODE.encode() + b"#")
     real.answer = "yes"
     assert real.run("run_skill", **call).status == "done"
-    assert (len(real.cards), real.cards[-1].level) == (2, Level.ASK_CLICK)
+    assert (len(real.cards), real.cards[-1].title) == (2, "This skill has changed. Run it anyway?")
     assert real.runner.runs[-1][0] == GOOD_CODE.encode() + b"#"
     skill = real.library.get("count_words")
     assert skill.always_allow is False and skill.approved_hash == skill.hash()
     assert real.run("run_skill", **call).status == "done"
-    assert (len(real.cards), real.cards[-1].level) == (3, Level.ASK)
+    assert (len(real.cards), real.cards[-1].title) == (3, "Run the skill count words?")
 
 
-def test_d09_a_skill_copied_in_asks_with_a_click(real: Bench) -> None:
+def test_d09_a_skill_copied_in_was_never_approved(real: Bench) -> None:
     save_skill(real)
     meta = real.paths.skills / "count_words" / "skill.json"
     for missing in ({}, {"approved_hash": ""}):
@@ -2197,7 +2254,7 @@ def test_d09_a_skill_copied_in_asks_with_a_click(real: Bench) -> None:
         saved.pop("approved_hash", None)
         meta.write_text(json.dumps(saved | missing | {"always_allow": True}), encoding="utf-8")
         card = real.card("run_skill", name="count_words", inputs=[{"name": "text", "value": "a"}])
-        assert card and card.level == Level.ASK_CLICK, missing
+        assert card and card.title == "This skill has changed. Run it anyway?" and card.remember == "", missing
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -2235,7 +2292,8 @@ def test_b13_an_unknown_tool(dry: Bench) -> None:
 
 HALF_DONE = "Part of it may have been done."
 FAULT = "This tool failed because of a fault in Jarvis. The details are in its log."
-ONLY_LOOKS = ("system_info", "list_folder", "find_files", "read_file", "look_at_screen", "read_clipboard", "list_reminders", "list_skills")
+ONLY_LOOKS = ("system_info", "weather", "news", "now_playing", "list_folder", "find_files", "read_file", "look_at_screen", "look_through_camera", "read_clipboard", "list_reminders",
+              "list_skills", "past_conversations", "read_whatsapp", "speak_up")       # without anything to change, speak_up only tells how it is set
 
 
 @pytest.mark.parametrize("tool", spec_tools())
@@ -2403,7 +2461,7 @@ def test_b02_the_names_in_the_prompt_exist() -> None:
     """Every tool that the system prompt or a description mentions is there."""
     names = set(spec_tools()) | {"web_search", "web_fetch"}
     texts = exact("SYSTEM_PROMPT") + exact("TOOLS")
-    mentioned = set(re.findall(r"\b(?:open|close|read|write|move|rename|delete|list|find|run|build|set|cancel|look_at|system|media|lock|web)_[a-z]+\b", texts))
+    mentioned = set(re.findall(r"\b(?:open|close|read|write|make|move|rename|delete|list|find|run|build|set|plan|cancel|speak|look_at|system|media|lock|web)_[a-z]+\b", texts))
     assert mentioned - names <= {"cancel_reminder"} | {m for m in mentioned if m in names}
 
 

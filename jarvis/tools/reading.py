@@ -85,10 +85,16 @@ class Documents:
         return self._last[1]
 
 
-def read_picture(path: Path, paths: Paths, token: CancelToken) -> tuple[bytes, tuple[int, int]]:
-    """Returns a JPEG that Claude can look at, and the size of the picture in the file. Raises as Documents.read()."""
+def read_picture(
+    path: Path, paths: Paths, token: CancelToken, stays_clear: bool = False
+) -> tuple[bytes, tuple[int, int]]:
+    """Returns a JPEG that Claude can look at, and the size of the picture in the file. Raises as Documents.read().
+
+    stays_clear: a picture that one can look through in places comes as a PNG that is still like that, and so does one
+    that is drawn, such as a logo or a screenshot, because a JPEG blurs its edges.
+    """
     _check_size(path)
-    with _taken_apart(path, pictures, paths, token) as folder:
+    with _taken_apart(path, pictures, paths, token, *(("clear",) if stays_clear else ())) as folder:
         ended = _content(folder / pictures.ENDED)
         if ended == pictures.DAMAGED:
             raise ToolFailed(NOT_A_PICTURE)
@@ -127,10 +133,12 @@ def _read_document(path: Path, kind: str, paths: Paths, token: CancelToken) -> D
 
 
 @contextmanager
-def _taken_apart(path: Path, script: ModuleType, paths: Paths, token: CancelToken) -> Iterator[Path]:
+def _taken_apart(
+    path: Path, script: ModuleType, paths: Paths, token: CancelToken, *more: str
+) -> Iterator[Path]:
     """Runs a module on a file in a process of its own, and gives the folder with what came out of it."""
     with work_folder(paths) as folder:
-        args = [str(paths.python), "-I", "-X", "utf8", script.__file__, str(path), str(folder)]
+        args = [str(paths.python), "-I", "-X", "utf8", script.__file__, str(path), str(folder), *more]
         environment = child_environment(paths, dry_run=False)
         run_child(args, folder, environment, MOST_SECONDS, token, leaves_nothing=True, memory=MOST_MEMORY)
         yield folder

@@ -1,13 +1,16 @@
-"""Running scripts. The owner sees the exact text and has to click, every time."""
+"""Running scripts. The owner sees the exact text and is asked every time, unless the script only calculates."""
 
 from __future__ import annotations
 
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+from jarvis.brain.tool import tool
 from jarvis.errors import PARTLY_DONE, ToolFailed
+from jarvis.lines import RUN_SCRIPT
 from jarvis.safety.approvals import Block, make_card
-from jarvis.safety.levels import Level, Ruling
+from jarvis.safety.calculations import only_calculates
+from jarvis.safety.levels import ALLOWED, Level, Ruling
 from jarvis.safety.untrusted import untrusted
 
 if TYPE_CHECKING:
@@ -17,15 +20,13 @@ if TYPE_CHECKING:
 
 LONGEST_SECONDS = 600
 
-RUNS_CODE = Ruling(Level.ASK_CLICK, "It can do anything you can do on this PC.")
+RUNS_CODE = Ruling(Level.ASK, "It can do anything you can do on this PC.")
 
 
 def tools(s: Services) -> list[Any]:
-    from anthropic import beta_tool
-
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def run_powershell(script: str, purpose: str, timeout_seconds: int = 60) -> str:
-        """Run a Windows PowerShell 5.1 script on the PC and get its output. The owner sees the exact script and has to click to allow it, every time, so use it only when no other tool does the job.
+        """Run a Windows PowerShell 5.1 script on the PC and get its output. The owner sees the exact script and is asked every time, so use it only when no other tool does the job.
 
         Each run starts fresh and remembers nothing from the last one. Nobody can answer a question while it runs.
 
@@ -34,11 +35,11 @@ def tools(s: Services) -> list[Any]:
             purpose: One plain sentence that tells the owner what this does and why.
             timeout_seconds: 1 to 600. The script is stopped after this long.
         """
-        return _run(s, "run_powershell", "PowerShell", s.pc.powershell, script, purpose, timeout_seconds)
+        return _run(s, "run_powershell", "PowerShell", s.pc.powershell, script, purpose, timeout_seconds, RUNS_CODE)
 
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def run_python(code: str, purpose: str, timeout_seconds: int = 60) -> str:
-        """Run a Python 3.13 script on the PC and get what it prints. The owner sees the exact code and has to click to allow it, every time. Good for calculations and for a quick look at data.
+        """Run a Python 3.13 script on the PC and get what it prints. Good for calculations and for a quick look at data. A script that only calculates runs at once: one that imports nothing but math, statistics, decimal, fractions, datetime, calendar, random, re, json, string, itertools, functools or collections, and touches no file, no network and no names with two underscores. For any other the owner sees the exact code and is asked every time.
 
         Each run starts fresh and remembers nothing from the last one. Besides the standard library it can use requests, bs4, openpyxl, pypdf, docx, PIL, psutil and numpy.
 
@@ -47,7 +48,8 @@ def tools(s: Services) -> list[Any]:
             purpose: One plain sentence that tells the owner what this does and why.
             timeout_seconds: 1 to 600. The script is stopped after this long.
         """
-        return _run(s, "run_python", "Python", s.pc.python, code, purpose, timeout_seconds)
+        ruling = ALLOWED if only_calculates(code) else RUNS_CODE
+        return _run(s, "run_python", "Python", s.pc.python, code, purpose, timeout_seconds, ruling)
 
     return [run_powershell, run_python]
 
@@ -60,13 +62,14 @@ def _run(
     script: str,
     purpose: str,
     seconds: int,
+    ruling: Ruling,
 ) -> str:
     if not 1 <= seconds <= LONGEST_SECONDS:
         raise ToolFailed(f"timeout_seconds must be from 1 to {LONGEST_SECONDS}.")
     if not script.strip():
         raise ToolFailed("The script is empty, so there is nothing to run.")
     s.require(
-        RUNS_CODE,
+        ruling,
         lambda level: make_card(
             tool=tool,
             level=level,
@@ -78,6 +81,8 @@ def _run(
             ],
             blocks=[Block("Script", "code", script)],
             yes="Yes, run it",
+            spoken=RUN_SCRIPT.en,
+            spoken_hindi=RUN_SCRIPT.hi,
         ),
     )
     s.has_acted.set()

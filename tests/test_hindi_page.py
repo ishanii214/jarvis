@@ -39,7 +39,7 @@ Agar chahiye toh main inhe ek naye folder mein rakh sakta hoon. {TALL}"""
 PANEL = {"type": "voice_panel", "open": True, "has_key": True, "hindi": True, "message": f"ElevenLabs says: {TALL}", "kind": "error", "chosen": "a",
          "voices": [{"id": "a", "name": f"अनन्या {TALL}", "about": "female, indian, soft, Hindi"}, {"id": "b", "name": "Arthur", "about": f"male, {TALL}"}]}
 FIRST = "ElevenLabs can give Jarvis a more natural voice. That needs a key from your ElevenLabs account. Without one, Jarvis keeps its built-in voice."
-AND_HINDI = ", and with it Jarvis also understands and speaks Hindi"
+AND_HINDI = ", and with it Jarvis also understands and speaks Hindi, Punjabi, Korean, German and many other languages"
 
 
 def talk() -> list[dict[str, Any]]:
@@ -84,12 +84,18 @@ INK = r"""(() => {
       if (!box.width) continue;
       looked++;
       const line = box.top + Math.round(own.fontBoundingBoxAscent), top = line - ink.actualBoundingBoxAscent, bottom = line + ink.actualBoundingBoxDescent;
+      let [high, low] = [top, bottom];
       for (let p = e; p !== document.body; p = p.parentElement) {
         const c = getComputedStyle(p);
         if (c.overflowX === "visible" && c.overflowY === "visible") continue;
         const scrolls = /auto|scroll/.test(c.overflowY), from = p.getBoundingClientRect().top + p.clientTop - (scrolls ? p.scrollTop : 0);
         const to = from + (scrolls ? p.scrollHeight : p.clientHeight);
-        if (top < from - 0.5 || bottom > to + 0.5) bad.push(`${p.id || p.className || p.tagName}: "${node.data.trim().slice(0, 20)}" from ${(top - from).toFixed(1)} to ${(bottom - from).toFixed(1)} of ${(to - from).toFixed(1)}`);
+        if (high < from - 0.5 || low > to + 0.5) bad.push(`${p.id || p.className || p.tagName}: "${node.data.trim().slice(0, 20)}" from ${(high - from).toFixed(1)} to ${(low - from).toFixed(1)} of ${(to - from).toFixed(1)}`);
+        if (!scrolls) continue;
+        // Of a text that scrolls, only the part that is in sight can be cut off by what stands around it.
+        const seen = p.getBoundingClientRect();
+        [high, low] = [Math.max(high, seen.top), Math.min(low, seen.bottom)];
+        if (high >= low) break;
       }
     }
   }
@@ -106,7 +112,7 @@ def test_k17_nothing_is_cut_off(edge: HeadlessEdge, tmp_path: Path, size: str, n
     settle(page, 0.4)
     layout, ink, errors = page.run(LAYOUT), page.run(INK), page.errors()
     page.close()
-    assert (layout, ink["bad"], errors) == ([], [], []) and ink["looked"] > 25
+    assert (layout, ink["bad"], errors) == ([], [], []) and ink["looked"] > (15 if size == "small" else 25), "a small window has no room for the steps"
 
 
 def test_k17_the_check_itself_sees_what_is_cut_off(page: Page) -> None:                                                  # noqa: F811
@@ -116,11 +122,12 @@ def test_k17_the_check_itself_sees_what_is_cut_off(page: Page) -> None:         
     assert [line for line in page.run(INK)["bad"] if line.startswith("next")] != []
 
 
-@pytest.mark.parametrize("which, words", [("next", TALL), ("voice-name", "र्कीं ऊँ ट्ठ्रू हुँ")])
+@pytest.mark.parametrize("which, words", [("next", "र्कीं ऊँ ट्ठ्रू हुँकार"), ("voice-name", "र्कीं ऊँ ट्ठ्रू हुँ")])
 def test_k17_the_two_boxes_that_hide_something(page: Page, tmp_path: Path, which: str, words: str) -> None:              # noqa: F811
-    """Both end in "…" when their words are too long. For that they hide what stands outside of them. With words that are short enough, the picture must be the same without that."""
+    """Both end in "…" when their words are too long. For that they hide what stands outside of them. With words that are short enough, the picture must be the same without that.
+    What lies behind moves all the time, so it is hidden here, and the colour may change by a shade that nobody can see."""
     send(page, {"type": "voice_used", "text": f"Voice: {words}", "can_open": True} if which == "voice-name" else {"type": "next", "text": words}, state("idle"))
-    page.run('document.head.append(Object.assign(document.createElement("style"), {textContent: "* { animation: none !important; transition: none !important }"}))')
+    page.run('document.head.append(Object.assign(document.createElement("style"), {textContent: "* { animation: none !important; transition: none !important } canvas { visibility: hidden !important }"}))')
     pictures = []
     for overflow in ("hidden", "visible"):
         page.run("(id, how) => { document.getElementById(id).style.overflow = how; }", which, overflow)
@@ -130,7 +137,8 @@ def test_k17_the_two_boxes_that_hide_something(page: Page, tmp_path: Path, which
     left, top, right, bottom, cut = page.run("""id => { const e = document.getElementById(id), r = e.getBoundingClientRect();
       return [r.left - 12, r.top - 12, r.right + 12, r.bottom + 12, e.scrollWidth > e.clientWidth]; }""", which)
     area = (max(0, round(left)), round(top), round(right), min(pictures[0].height, round(bottom)))
-    assert not cut and ImageChops.difference(pictures[0].crop(area), pictures[1].crop(area)).getbbox() is None
+    seen = ImageChops.difference(pictures[0].crop(area), pictures[1].crop(area)).point(lambda shade: shade if shade > 2 else 0)
+    assert not cut and seen.getbbox() is None
 
 
 def test_k17_every_letter_has_a_font(page: Page) -> None:                                                                # noqa: F811
@@ -148,17 +156,23 @@ def test_k17_every_letter_has_a_font(page: Page) -> None:                       
             fonts.setdefault(name, set()).update(font["familyName"] for font in page.call("CSS.getPlatformFontsForNode", nodeId=node)["fonts"] if font["glyphCount"])
     assert fonts.keys() == SCENES.keys()
     for name, found in fonts.items():
-        assert "Nirmala UI" in found and found <= {"Nirmala UI", "Nirmala UI Semilight", "Segoe UI", "Segoe UI Semibold", "Segoe UI Symbol", "Bahnschrift", "Cascadia Mono", "Consolas"}, (name, found)
+        assert "Nirmala UI" in found and found <= {"Nirmala UI", "Nirmala UI Semilight", "Segoe UI", "Segoe UI Semibold", "Segoe UI Symbol", "Rajdhani", "Cascadia Mono", "Consolas"}, (name, found)
 
 
 def test_k17_hindi_in_the_input(page: Page) -> None:                                                                     # noqa: F811
     send(page, state("idle"))
     page.click("#input")
     one = page.run('document.getElementById("input").getBoundingClientRect().height')
-    page.type(TALL)
+    first = "र्कीं ऊँ ट्ठ्रू हुँकार"
+    page.type(first)
     settle(page)
-    height, inner, all_of_it = page.run('(e => [e.getBoundingClientRect().height, e.clientHeight, e.scrollHeight])(document.getElementById("input"))')
+    measure = '(e => [e.getBoundingClientRect().height, e.clientHeight, e.scrollHeight])(document.getElementById("input"))'
+    height, inner, all_of_it = page.run(measure)
     assert height == one and all_of_it <= inner, "one line stays as high as it is, and nothing has to be scrolled"
+    page.type(TALL.removeprefix(first))
+    settle(page)
+    height, inner, all_of_it = page.run(measure)
+    assert height > one and all_of_it <= inner, "more words make it grow"
     page.key("Enter")
     page.wait("window.taken.some(t => t.name === 'send_text')")
     assert [t["given"][0] for t in page.run("window.taken") if t["name"] == "send_text"] == [TALL], "not one sign is lost"
@@ -204,7 +218,7 @@ def live(edge: HeadlessEdge, talker: Callable[..., Talker], tmp_path: Path) -> I
 @pytest.mark.parametrize("languages", ["both", "hi", "en"])
 def test_k18_the_panel_follows_the_setting(live: Callable[..., LivePage], eleven: FakeElevenLabs, languages: str) -> None:
     """With only English chosen, everything stays as it was in feature 1."""
-    p = live(voice_key=None, settings=CHOSEN | {"languages": languages})
+    p = live(voice_key=None, settings=CHOSEN | {"language": languages})
     page, j = p.page, p.jarvis                                                                                           # noqa: F811
     page.wait('document.body.dataset.state === "idle"', seconds=60)
     page.click("#voice-name")
@@ -218,3 +232,19 @@ def test_k18_the_panel_follows_the_setting(live: Callable[..., LivePage], eleven
     page.key("Enter")
     page.wait("words => [...document.querySelectorAll('#log *')].filter(e => !e.children.length && e.textContent.includes(words)).length >= 2", TALL, seconds=30)
     assert TALL in json.dumps(j.bodies[-1]["messages"][-1], ensure_ascii=False) and eleven.requests == []
+
+
+def test_the_owner_chooses_a_language_in_the_window(live: Callable[..., LivePage], eleven: FakeElevenLabs) -> None:
+    p = live(settings=CHOSEN | {"language": "auto"})
+    page, j = p.page, p.jarvis                                                                                           # noqa: F811
+    page.wait('document.body.dataset.state === "idle"', seconds=60)
+    page.click("#voice-name")
+    page.wait('document.getElementById("voice-language").checkVisibility() && document.getElementById("voice-language").options.length > 40', seconds=30)
+    names = page.run('[...document.getElementById("voice-language").options].map(row => row.textContent)')
+    assert page.run('document.getElementById("voice-language").value') == "auto" and names[0].startswith("Any language")
+    assert page.run('[...document.querySelectorAll("#voice-language optgroup")].map(group => group.label)') == ["India", "World"]
+    assert {"Punjabi – ਪੰਜਾਬੀ", "Haryanvi – हरियाणवी", "Korean – 한국어", "German – Deutsch", "Japanese – 日本語"} <= set(names)
+    page.run('(() => { const list = document.getElementById("voice-language"); list.value = "ko"; list.dispatchEvent(new Event("change")); })()')
+    page.wait('document.getElementById("voice-status").textContent.includes("Korean")', seconds=30)
+    j.events.wait(lambda: json.loads(j.app._paths.settings_file.read_text(encoding="utf-8"))["language"] == "ko", 5, "the choice in the file")
+    assert page.run('document.getElementById("voice-language").value') == "ko"

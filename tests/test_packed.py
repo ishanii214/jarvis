@@ -16,7 +16,7 @@ import pytest
 
 from fake_claude import FakeClaude
 from helpers import PROGRAM, command_line, faults, hold, leaks, contents, wait_until
-from program import PACK, PYTHON, Console, Program
+from program import HOME, PACK, PYTHON, Console, Program
 
 pytestmark = pytest.mark.window
 
@@ -218,7 +218,7 @@ def test_a18_nothing_of_jarvis_goes_into_the_pack() -> None:
     code = f"import sys\nsys.path.insert(0, {str(PROGRAM)!r})\nimport json, psutil\nfrom jarvis import errors, packed, paths\nprint('\\n'.join(packed.loaded_modules()))"
     lines = output(PYTHON, code).lower().splitlines()
     assert any("psutil" in line for line in lines) and any("json" in line for line in lines)
-    assert [line for line in lines if "jarvis" in line.replace(str(PROGRAM).lower(), "")] == [] and not any("__main__" in line for line in lines)
+    assert [line for line in lines if "jarvis" in line.replace(str(PROGRAM).lower(), "").replace(str(HOME).lower(), "")] == [] and not any("__main__" in line for line in lines)
 
 
 # ---------------------------------------------------------------------------------------------------------------------

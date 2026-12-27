@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, NoReturn
 
 from jarvis import log
 from jarvis.errors import Declined, ToolFailed
+from jarvis.lines import BUILD_SKILL, SAVE_SKILL
 from jarvis.safety.approvals import Block, changed_lines, make_card
 from jarvis.safety.levels import Level
 from jarvis.safety.untrusted import untrusted
@@ -287,13 +288,16 @@ class _Build:
                 if lines := changed_lines(old.splitlines(), new.splitlines(), CONTEXT_LINES):
                     changes += [name, *lines]
             blocks.insert(0, Block("What changed", "diff", "\n".join(changes)))
+        question = SAVE_SKILL if self._missing else BUILD_SKILL
         return make_card(
             tool="build_skill",
-            level=Level.ASK_CLICK,
+            level=Level.ASK,
             title="The skill has changed. Run the new version?" if self._shown else "Build and run this new skill?",
             rows=rows,
             blocks=blocks,
             yes="Yes, test and save it" if self._missing else "Yes, test and run it",
+            spoken=question.en,
+            spoken_hindi=question.hi,
             minutes=CARD_MINUTES,
         )
 

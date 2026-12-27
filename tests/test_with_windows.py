@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ctypes
 import threading
+import time
 import winreg
 from collections.abc import Callable, Iterator
 from ctypes import wintypes
@@ -17,7 +18,11 @@ import pytest
 
 from bench import Bench, FakePc
 from helpers import APPROVED, PROGRAM, hold, make_paths, opens_at_sign_in
-from program import PYTHONW, Desktop, Program
+from jarvis.desk.choices import ChoiceFile
+from program import Desktop, Program
+
+# As Jarvis itself names it, also where the libraries are only linked to
+PYTHONW = PROGRAM / ".venv" / "Scripts" / "pythonw.exe"
 
 OFF_IN_WINDOWS = bytes.fromhex("030000008a1c6f3f2f5bdb01")           # as the Settings app writes it: an odd first byte, then the time
 ON_IN_WINDOWS = bytes.fromhex("020000000000000000000000")
@@ -233,4 +238,32 @@ def test_c23_opened_as_windows_does(own: Own, desktop: Desktop, program: Callabl
         over.set()
         watcher.join()
     assert (True, True) in seen and (True, False) not in seen, "it stood open on the screen"
+    assert p.close()[0] == 0
+
+
+@pytest.mark.window
+@pytest.mark.parametrize("full_screen", [False, True])
+def test_out_of_the_way_it_rests_and_comes_back_large(desktop: Desktop, program: Callable[..., Program], tmp_path: Path, full_screen: bool) -> None:
+    """After a quiet start nobody sees the window, so its page has nothing to do. It fills the screen when the owner brings it back, or when a question does."""
+    choices = ChoiceFile(tmp_path / "one" / "root" / "data" / "desk.json")
+    choices._path.parent.mkdir(parents=True)
+    choices.change(full_screen=full_screen)
+    p = program(command=[str(PYTHONW), "-m", "jarvis", "--minimized"], desktop=desktop, JARVIS_HIDDEN=None)
+    page, handle, user = p.ready(), p.window(), ctypes.windll.user32
+    # With it, the browser would take the page for one that is seen.
+    page.call("Emulation.setFocusEmulationEnabled", enabled=False)
+    page.wait("document.hidden", seconds=5)
+    p.until_state("idle")
+    time.sleep(1)
+    before = page.run('document.querySelector("[data-now=down]").parentElement.innerHTML')
+    time.sleep(2.5)
+    assert page.run('document.querySelector("[data-now=down]").parentElement.innerHTML') == before and page.run("document.hidden"), "the gauges go on"
+    if full_screen:
+        # What the owner asks for themselves is done without a question. This one always has one.
+        p.send('call run_powershell {"script": "Get-Date", "purpose": "x"}')
+        page.wait('!document.getElementById("card").hidden', seconds=20)
+    else:
+        desktop.do(lambda: user.ShowWindowAsync(handle, 9))
+    page.wait("full => !document.hidden && innerWidth === screen.width && (innerHeight === screen.height) === full", full_screen, seconds=10)
+    page.wait('text => document.querySelector("[data-now=down]").parentElement.innerHTML !== text', before, seconds=10)
     assert p.close()[0] == 0
