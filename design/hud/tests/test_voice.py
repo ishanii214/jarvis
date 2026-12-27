@@ -842,7 +842,7 @@ def test_e22_between_two_english_sentences(talk: Callable[..., Talk], studio: St
     """The voice knows no Japanese. It would say "Japanese letter" for every sign, 15 s for 20 of them. It stays silent from there on, because half an answer would be
     worse than none."""
     j = talk().ready()
-    first, last = "Here is your answer from the library.", "That was everything about the weather."
+    first, last = "Your answer comes from the library.", "That was everything about the weather."          # Whisper may write "Here is" as "here's".
     mark = j.send(f"say {first} {JAPANESE} {last}")
     studio.wait_for("from the library", j, 30)
     j.events.wait(lambda: j.state == "idle", 15, "silence")
