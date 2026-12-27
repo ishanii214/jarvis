@@ -9,7 +9,7 @@ import stat
 import time
 import unicodedata
 from collections import deque
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 from pathlib import Path
@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from jarvis import pictures
 from jarvis.brain.tool import tool
 from jarvis.errors import ToolFailed
+from jarvis.insets import Inset
 from jarvis.lines import READ_OUTSIDE, READ_PASSWORDS
 from jarvis.safety.approvals import make_card
 from jarvis.safety.files import READ_PASSWORDS as MAY_HOLD_PASSWORDS
@@ -39,6 +40,7 @@ from jarvis.tools.reading import PICTURES, read_picture
 
 if TYPE_CHECKING:
     from jarvis.cancel import CancelToken
+    from jarvis.safety.files import Target
     from jarvis.tools.registry import Services
 
 MOST_ENTRIES = 200
@@ -113,30 +115,8 @@ def tools(s: Services) -> list[Any]:
             path: The full path, or one that starts with Desktop, Documents, Downloads, Pictures, Music or Videos.
             start: The character to start from. Use 0 for the beginning.
         """
-        target = resolve(path, s.paths)
-        ruling = not_blocked(judge_read(target, s.paths))
-        must_exist(target)
-        must_be_file(target)
-        is_picture = target.path.suffix.lower() in PICTURES
-        question = READ_PASSWORDS if ruling == MAY_HOLD_PASSWORDS else READ_OUTSIDE
-        s.require(
-            ruling,
-            lambda level: make_card(
-                tool="read_file",
-                level=level,
-                title="Read this file?",
-                rows=[
-                    ("File", shown(target.path, s.paths)),
-                    ("Why you're asked", ruling.reason),
-                    ("What happens", f"{'The picture' if is_picture else 'Its text'} is sent to Anthropic."),
-                ],
-                yes="Yes, read it",
-                spoken=question.en,
-                spoken_hindi=question.hi,
-            ),
-        )
-        check_again(s, {path: target})
-        if is_picture:
+        target = allowed_to_read(s, "read_file", path)
+        if target.path.suffix.lower() in PICTURES:
             with explaining(target.path):
                 picture, (width, height) = read_picture(target.path, s.paths, s.token)
             return pictures.as_result(f"{target.path} (picture, {width} x {height}).", picture)
@@ -158,6 +138,47 @@ def tools(s: Services) -> list[Any]:
         return f"{head}\n{untrusted(str(target.path), text[start:end])}"
 
     return [list_folder, find_files, read_file]
+
+
+def allowed_to_read(s: Services, tool_name: str, path: str, goes_to: str = "is sent to Anthropic") -> Target:
+    """The file, after the rules or the owner have said that Claude may see what is in it, or what goes_to says."""
+    target = resolve(path, s.paths)
+    ruling = not_blocked(judge_read(target, s.paths))
+    must_exist(target)
+    must_be_file(target)
+    is_picture = target.path.suffix.lower() in PICTURES
+    question = READ_PASSWORDS if ruling == MAY_HOLD_PASSWORDS else READ_OUTSIDE
+    s.require(
+        ruling,
+        lambda level: make_card(
+            tool=tool_name,
+            level=level,
+            title="Read this file?",
+            rows=[
+                ("File", shown(target.path, s.paths)),
+                ("Why you're asked", ruling.reason),
+                ("What happens", f"{'The picture' if is_picture else 'Its text'} {goes_to}."),
+            ],
+            yes="Yes, read it",
+            spoken=question.en,
+            spoken_hindi=question.hi,
+        ),
+    )
+    check_again(s, {path: target})
+    return target
+
+
+def pictures_of_owner(s: Services, tool_name: str, paths: Iterable[str], *more: str) -> list[Inset]:
+    """What is to go into a drawing or a document, after the rules or the owner have allowed it. more: see above."""
+    insets = []
+    for path in paths:
+        target = allowed_to_read(s, tool_name, path, *more)
+        if target.path.suffix.lower() not in PICTURES:
+            raise ToolFailed(f"{target.path} isn't a picture.")
+        with explaining(target.path):
+            data, _ = read_picture(target.path, s.paths, s.token, stays_clear=True)
+        insets.append(Inset(str(target.path), data, *pictures.size_of(data)))
+    return insets
 
 
 @dataclass(frozen=True, slots=True)

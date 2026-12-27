@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from jarvis import log
 from jarvis.cancel import Cancelled, run_blocking
 from jarvis.errors import PARTLY_DONE, Blocked, Declined, ToolFailed
+from jarvis.media.studio import Studio
 from jarvis.pc.base import PcProblem
 from jarvis.safety.approvals import MINUTES, no_answer, visible
 from jarvis.safety.files import PathRefused
@@ -20,24 +21,54 @@ from jarvis.safety.levels import Level
 from jarvis.safety.orders import is_ordered
 from jarvis.safety.urls import host_of, judge_url
 from jarvis.store import SaveError
-from jarvis.tools import apps, around, code, files, moving, notes, reading, senses, skills, startup, system, use_app, writing
+from jarvis.tools import (
+    apps,
+    around,
+    browsing,
+    code,
+    documents,
+    drawing,
+    files,
+    media,
+    moving,
+    notes,
+    reading,
+    senses,
+    sites,
+    skills,
+    speaking_up,
+    startup,
+    system,
+    talks,
+    use_app,
+    whatsapp,
+    writing,
+)
 from jarvis.tools.paths import count, shown
 from jarvis.viewer import OwnersBrowser
+from jarvis.whatsapp.work import Outbox
 
 if TYPE_CHECKING:
     from types import ModuleType
 
+    from jarvis.archive import Archive
+    from jarvis.browser.worker import WebWorker
     from jarvis.cancel import CancelToken
     from jarvis.desk.desk import Desk
+    from jarvis.drawing.drawings import Drawings
     from jarvis.events import Event
     from jarvis.hands.worker import Worker
+    from jarvis.herald import Herald
+    from jarvis.lines import Line
     from jarvis.memory import Memory
     from jarvis.paths import Paths
     from jarvis.pc.base import Pc
+    from jarvis.plans import Plans
     from jarvis.power import PowerCountdown
     from jarvis.reminders import Reminders
     from jarvis.safety.approvals import Answer, Approvals, Card
     from jarvis.safety.levels import Ruling
+    from jarvis.sites.service import Sites
     from jarvis.skills.builder import Builder
     from jarvis.skills.library import Library
     from jarvis.skills.runner import Runner
@@ -52,13 +83,14 @@ LONGEST_DETAIL = 200
 # Tools that change nothing, so a fault in one leaves nothing half done.
 ONLY_LOOK = {
     "system_info", "weather", "news", "now_playing", "list_folder", "find_files", "read_file", "look_at_screen",
-    "read_clipboard", "list_reminders", "list_skills",
+    "look_through_camera", "read_clipboard", "list_reminders", "list_skills", "past_conversations", "read_whatsapp",
 }
 # After a stop, a tool that was waiting at its card says within a moment what it had done before.
 LAST_WORDS_SECONDS = 0.3
 
 MODULES: tuple[ModuleType, ...] = (
-    apps, use_app, system, around, startup, files, writing, moving, senses, code, notes, skills,
+    apps, use_app, browsing, whatsapp, system, around, startup, speaking_up, files, writing, documents, drawing, moving,
+    media, senses, code, notes, talks, sites, skills,
 )
 
 FAULT = "This tool failed because of a fault in Jarvis. The details are in its log."
@@ -92,6 +124,10 @@ def _nothing_said() -> list[str]:
     return []
 
 
+def _not_told(line: Line) -> None:
+    pass
+
+
 def _nobody_knows() -> bool:
     return False
 
@@ -117,6 +153,17 @@ class Services:
     own_files: writing.OwnFiles = field(default_factory=writing.OwnFiles)
     documents: reading.Documents = field(default_factory=reading.Documents)
     worker: Worker | None = None
+    archive: Archive | None = None
+    herald: Herald | None = None
+    plans: Plans | None = None
+    # Whether the running request is one of them.
+    runs_a_plan: Callable[[], bool] = _nobody_knows
+    # Keeps a choice of the owner's for the next start.
+    save_values: Callable[[dict[str, Any]], None] | None = None
+    # Jarvis's own browser, with Claude at work in it.
+    web: WebWorker | None = None
+    sites: Sites | None = None
+    drawings: Drawings | None = None
     # Shows a page to the owner.
     viewer: Viewer | None = None
     # The owner's request in their own words. If it answers a question, the request before it stands in front of it.
@@ -124,12 +171,17 @@ class Services:
     said: Callable[[], list[str]] = _nothing_said
     # Whether nothing by others is in the conversation yet, so that only the owner can have given Claude an idea.
     is_alone: Callable[[], bool] = _nobody_knows
+    # Says a sentence to the owner right away, while a tool is still at work.
+    tell: Callable[[Line], None] = _not_told
+    studio: Studio = field(default_factory=Studio)
+    # What has gone out on WhatsApp without a question.
+    outbox: Outbox = field(default_factory=Outbox)
     # Set before something begins that may break off half-way. Each call has its own.
     has_acted: threading.Event = field(default_factory=threading.Event)
 
     def __post_init__(self) -> None:
         if self.viewer is None:
-            self.viewer = OwnersBrowser(self.pc)
+            self.viewer = self.web.browser if self.web else OwnersBrowser(self.pc)
 
     def is_ordered(self, ruling: Ruling) -> bool:
         """Whether the owner has asked for just that in their own words."""
@@ -244,6 +296,8 @@ def _only_looks(name: str, args: dict[str, Any]) -> bool:
     """Whether this call changes nothing. Opening a headline does something, and so does choosing the city of the window."""
     if args.get("headline") or args.get("stays"):
         return False
+    if name == "speak_up":
+        return {args.get("briefing", "same"), args.get("warnings", "same")} == {"same"}
     return name in ONLY_LOOK or args.get("action") == "get"
 
 
@@ -314,6 +368,10 @@ LABELS: dict[str, tuple[str, Callable[[Services, Any], str]]] = {
     "open_website": ("Opening a web page", lambda s, args: host_of(judge_url(args["url"])[1])),
     "open_file": ("Opening a file", _path_of("path")),
     "use_app": ("Using an app", _text_of("app")),
+    "use_browser": ("Using the web", lambda s, args: _host(args.get("address"))),
+    "send_whatsapp": ("Sending on WhatsApp", _text_of("to")),
+    "read_whatsapp": ("Reading WhatsApp", lambda s, args: args.get("chat", "")),
+    "get_whatsapp_file": ("Fetching from WhatsApp", _text_of("chat")),
     "system_info": ("Checking the PC", _nothing),
     "volume": ("Sound volume", _level),
     "brightness": ("Screen brightness", _level),
@@ -327,28 +385,48 @@ LABELS: dict[str, tuple[str, Callable[[Services, Any], str]]] = {
     "colours": ("Colours", lambda s, args: _colours(args)),
     "notepad": ("Notepad", lambda s, args: _on_notepad(args)),
     "start_with_windows": ("Starting with Windows", lambda s, args: {True: "on", False: "off"}[args["on"]]),
+    "speak_up": ("Speaking up first", lambda s, args: _speaks_up(args)),
     "list_folder": ("Looking in a folder", _path_of("path")),
     "find_files": ("Looking for files", _text_of("name")),
     "read_file": ("Reading a file", _path_of("path")),
     "write_file": ("Writing a file", _path_of("path")),
+    "make_document": ("Making a document", _path_of("path")),
+    "draw_picture": ("Drawing a picture", _path_of("path")),
+    "change_drawing": ("Changing a drawing", _text_of("change")),
     "move_files": ("Moving files", lambda s, args: _moves(args["moves"], s.paths)),
     "rename_files": ("Renaming", lambda s, args: _renames(args["renames"])),
     "delete_files": ("Recycle Bin", lambda s, args: _items(args["paths"])),
+    "edit_video": ("Editing a video", _path_of("file")),
+    "edit_picture": ("Editing a picture", _path_of("file")),
+    "stop_video": ("Stopping a video", _nothing),
     "look_at_screen": ("Looking at the screen", _nothing),
+    "look_through_camera": ("Looking through the camera", _nothing),
     "read_clipboard": ("Reading the clipboard", _nothing),
+    "copy_text": ("Copying a text", _nothing),
     "run_powershell": ("Running PowerShell", _text_of("purpose")),
     "run_python": ("Running Python", _text_of("purpose")),
     "set_reminder": ("Setting a reminder", _text_of("text")),
+    "plan_job": ("Planning a job", _text_of("job")),
     "list_reminders": ("Checking reminders", _nothing),
-    "cancel_reminder": ("Cancelling a reminder", lambda s, args: _known(s.reminders.active(), args["reminder_id"])),
+    "cancel_reminder": ("Cancelling a reminder", lambda s, args: _known(_planned(s), args["reminder_id"])),
     "remember": ("Remembering", _text_of("fact")),
     "forget": ("Forgetting", lambda s, args: _known(s.memory.facts(), args["fact_id"])),
+    "past_conversations": ("Looking at earlier conversations", _text_of("words")),
+    "delete_conversations": ("Deleting conversations", lambda s, args: _talks(args["conversation_ids"])),
+    "make_website": ("Building a website", _text_of("like")),
+    "change_website": ("Changing a website", _text_of("website")),
+    "show_website": ("Showing a website", _text_of("website")),
     "list_skills": ("Checking skills", _nothing),
     "run_skill": ("Running a skill", _text_of("name")),
     "build_skill": ("Building a skill", _nothing),
     "web_search": ("Searching the web", _text_of("query")),
     "web_fetch": ("Reading a web page", _text_of("url")),
 }
+
+
+def _speaks_up(args: Any) -> str:
+    names = ("briefing", "warnings")
+    return ", ".join(f"{name} {args[name]}" for name in names if args.get(name, "same") != "same")
 
 
 def _on_notepad(args: Any) -> str:
@@ -361,10 +439,18 @@ def _colours(args: Any) -> str:
     return ", ".join(filter(None, ("" if colour == "same" else colour, then)))
 
 
+def _host(address: str | None) -> str:
+    return host_of(judge_url(address)[1]) if address else ""
+
+
 def _news(args: Any) -> str:
     if number := args.get("headline"):
         return f"headline {number:d}"
     return "" if args["topic"] == "same" else args["topic"]
+
+
+def _talks(ids: Any) -> str:
+    return count(len(list.copy(ids)), "conversation")
 
 
 def _items(*lists: Any) -> str:
@@ -382,6 +468,10 @@ def _renames(renames: Any) -> str:
     return renames[0]["new_name"] if len(renames) == 1 else _items(renames)
 
 
+def _planned(s: Services) -> list[Any]:
+    return [*s.reminders.active(), *(s.plans.active() if s.plans else ())]
+
+
 def _known(things: list[Any], thing_id: str) -> str:
-    """The text of the reminder or fact with this id."""
+    """The text of the reminder, job or fact with this id."""
     return next((thing.text for thing in things if thing.id == thing_id), "")
