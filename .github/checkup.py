@@ -22,6 +22,7 @@ from pathlib import Path
 HUD = Path(__file__).resolve().parent.parent / "design" / "hud"
 TESTS = HUD / "tests"
 LONGEST_FILE = 40 * 60      # seconds. A single test already ends itself earlier (tests/limits.py).
+LINES_IN_LOG = 25           # of what pytest says about a failed test
 MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
 # A machine of GitHub has no key and no sound, so these lines of --check say nothing about Jarvis.
 ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
@@ -85,7 +86,19 @@ def run_tests(number: int, of: int, out: Path) -> int:
                 ended = f"stopped after {LONGEST_FILE // 60} minutes"
         (out / f"{file.stem}.end").write_text(ended, encoding="utf-8")
         print(f"{file.name}: {ended}", flush=True)
+        for test, part in failures(out / f"{file.stem}.xml"):
+            print(f"    FAILED {test}: {first_line(part)}", flush=True)
+            for line in (part.text or "").strip().splitlines()[-LINES_IN_LOG:]:
+                print(f"        {line[:300]}", flush=True)
     return 0
+
+
+def failures(results: Path) -> list[tuple[str, ET.Element]]:
+    """The tests that failed, for the log of a part: it can be read before the other parts have ended."""
+    if not results.exists():
+        return []
+    cases = ET.parse(results).getroot().iter("testcase")
+    return [(case.get("name", ""), part) for case in cases for part in case if part.tag in ("failure", "error")]
 
 
 def first_line(part: ET.Element) -> str:
