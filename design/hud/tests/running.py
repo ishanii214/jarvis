@@ -36,7 +36,7 @@ class Events:
         self.all: list[Event] = []
         self.times: list[float] = []
         self.status: list[Event] = []
-        self.levels: list[tuple[float, int]] = []
+        self.levels: list[tuple[float, tuple[int, Any]]] = []
         self._new = threading.Condition()
 
     def add(self, event: Event) -> None:
@@ -44,7 +44,7 @@ class Events:
             if event["type"] == "status":
                 self.status.append(event)
             elif event["type"] == "level":
-                self.levels.append((time.monotonic(), event["value"]))
+                self.levels.append((time.monotonic(), (event["value"], event["bands"])))
             else:
                 self.all.append(json.loads(json.dumps(event)))
                 self.times.append(time.monotonic())

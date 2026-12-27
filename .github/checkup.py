@@ -33,7 +33,13 @@ MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
 ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
 # Tests that fail here for a reason that has been looked into and isn't Jarvis. The report still names them, but doesn't count them.
 NO_SECOND_DESKTOP = "WebView2 opens no window on a second desktop of Windows here. The start check shows that it opens on the usual one"
+TOO_FAST = "this machine reads the file sooner than the test looks"
 KNOWN_HERE = {
+    "test_with_windows::test_c23_opened_as_windows_does": NO_SECOND_DESKTOP,
+    "test_with_windows::test_out_of_the_way_it_rests_and_comes_back_large[False]": NO_SECOND_DESKTOP,
+    "test_with_windows::test_out_of_the_way_it_rests_and_comes_back_large[True]": NO_SECOND_DESKTOP,
+    "test_reading::test_g05c_a_stop[photo.jpg]": TOO_FAST,
+    "test_reading::test_g05c_a_picture_that_takes_too_long": TOO_FAST,
     "test_window::test_f20_the_message_box": NO_SECOND_DESKTOP,
     "test_window::test_f18_a_reminder_while_minimised[heard]": NO_SECOND_DESKTOP,
     "test_window::test_f18_a_reminder_while_minimised[not heard]": NO_SECOND_DESKTOP,

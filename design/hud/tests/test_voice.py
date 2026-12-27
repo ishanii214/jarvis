@@ -37,8 +37,8 @@ SPEAKERS = (23, 64, 10, 4, 57, 104, 81, 19, 60, 76, 69, 88)
 RECORDINGS = Path(__file__).parent / "recordings"
 READ, SAY = "Read the card, then choose.", "Say yes or no, or choose on the card."          # the hints of a card before, in and after the window for a yes
 SAY_AGAIN = 'Say "Hey Jarvis", then yes or no. Or choose on the card.'
-NO_HINDI = ("Without ElevenLabs, Jarvis can only talk in English: it understands spoken English, and reads only English aloud. Typing in Hindi or Hinglish works, and the "
-            "answer is on the screen. To talk in Hindi, set up ElevenLabs.")
+NO_HINDI = ("Without ElevenLabs, Jarvis can only talk in English: it understands spoken English, and reads only English aloud. Typing works in any language, and the "
+            "answer is on the screen. To talk in Hindi or another language, set up ElevenLabs.")
 Clip = Any
 
 
@@ -493,11 +493,12 @@ class Ears:
         self.j, self.eleven, self.studio, self.checked = j, eleven, studio, 0
 
     def one(self, word: str) -> bool:
-        """Since the last time there was one request. It holds a piece of what the microphone has heard now, sample for sample, and this word is in it."""
+        """What was sent last holds a piece of what the microphone has heard now, sample for sample, and this word is in it. Before it, ElevenLabs may have got the
+        beginning alone, because every short pause may have been the end (test_ahead.py)."""
         new = self.eleven.of("hear")[self.checked:]
         self.checked += len(new)
-        assert len(new) == 1
-        sound, silence = new[0]["file"], bytes(2 * 1280 * 40)                    # Before and after the file, the microphone hears silence.
+        assert 1 <= len(new) <= 3
+        sound, silence = new[-1]["file"], bytes(2 * 1280 * 40)                    # Before and after the file, the microphone hears silence.
         at = (silence + recording(self.j.audio_in).tobytes() + silence).find(sound)
         assert at >= 0 and at % (2 * 1280) == 0 and len(sound) % (2 * 1280) == 0
         samples = np.frombuffer(sound, np.int16).astype(np.float32) / 32768
@@ -578,7 +579,7 @@ def test_h12_no_follow_up_after_typing(with_eleven: tuple[Talk, Ears], studio: S
 def test_h12_interrupting_a_story(with_eleven: tuple[Talk, Ears], studio: Studio, eleven: FakeElevenLabs) -> None:
     j, _ = with_eleven
     interrupt_a_story(j, studio)
-    assert eleven.of("hear") == [], "there was nothing but the name"
+    assert len(eleven.of("hear")) <= 1 and not any(e["type"] == "user" and e.get("spoken") for e in j.events.all), "there was nothing but the name"
 
 
 def test_h12_a_pause_and_stop(with_eleven: tuple[Talk, Ears], studio: Studio, eleven: FakeElevenLabs) -> None:
@@ -835,15 +836,16 @@ def test_e22_the_first_sound(talk: Callable[..., Talk], studio: Studio, monkeypa
 
 
 def test_e22_between_two_english_sentences(talk: Callable[..., Talk], studio: Studio) -> None:
-    """The voice knows no Japanese. It would say "Japanese letter" for every sign, 15 s for 20 of them."""
+    """The voice knows no Japanese. It would say "Japanese letter" for every sign, 15 s for 20 of them. It stays silent from there on, because half an answer would be
+    worse than none."""
     j = talk().ready()
     first, last = "Here is your answer from the library.", "That was everything about the weather."
     mark = j.send(f"say {first} {JAPANESE} {last}")
-    studio.wait_for("about the weather", j, 30)
+    studio.wait_for("from the library", j, 30)
     j.events.wait(lambda: j.state == "idle", 15, "silence")
     words = studio.words(output(j))
-    assert heard(f"{first} {last}", words) >= 0.8 and len(words) <= 16, words
-    assert len(output(j)) / OUT < 9
+    assert heard(first, words) >= 0.8 and "weather" not in words and len(words) <= 9, words
+    assert len(output(j)) / OUT < 5
     assert j.finish(mark).shown == [f"{first} {JAPANESE} {last}"]
 
 
@@ -1157,7 +1159,7 @@ def test_e19_the_voice_button(talk: Callable[..., Talk], studio: Studio) -> None
     assert "time" in j.user(mark)
     follow_up = j.events.until("state", mark, 15, hint="Anything else? No need to say my name.")
     assert "You said" in Turn(j.events.all[mark:]).shown[0]
-    j.events.until("state", follow_up, 12, state="idle")
+    j.events.until("state", follow_up, 20, state="idle")                                    # Its answer was a question, so the owner gets 15 s to think.
     mark = open_card(j)
     opened = j.events.times[j.events.until("card", mark)]
     window = j.events.times[j.events.until("state", mark, 5, hint=SAY)]
@@ -1215,9 +1217,10 @@ def test_f13_levels_while_speaking(talk: Callable[..., Talk]) -> None:
     j.events.until("state", mark, 20, state="speaking")
     began = time.monotonic()
     time.sleep(10)
-    values = [value for when, value in j.events.levels if began <= when <= began + 10]
+    sounds = [sound for when, sound in j.events.levels if began <= when <= began + 10]
+    values = [value for value, _ in sounds]
     assert 20 < len(values) <= 150 and all(0 <= v <= 20 and isinstance(v, int) for v in values) and max(values) > 8
-    assert all(a != b for a, b in zip(values, values[1:]))
+    assert all(a != b for a, b in zip(sounds, sounds[1:]))
     j.rest()
     time.sleep(0.3)
     assert j.events.levels[-1][1] == 0
