@@ -261,6 +261,6 @@ def test_only_a_fault_of_the_sound_is_written_down(monkeypatch: pytest.MonkeyPat
     faults: list[str] = []
     monkeypatch.setattr(AudioUtilities, "GetSpeakers", none_there)
     monkeypatch.setattr(windows.log, "error", faults.append)
-    with pytest.raises(PcProblem, match="loudspeaker"):
+    with pytest.raises(PcProblem, match="no sound output"):
         windows._with_sound(lambda sound: sound)
     assert faults == (["sound"] if is_fault else [])
