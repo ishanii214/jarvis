@@ -41,7 +41,7 @@ GROUPS = {          # in this order, because the pack that the second one makes 
     "hands": ["test_hands_loop.py", "test_hands_doing.py", "test_hands_ways.py", "test_hands_keyboard.py"],
     "tools": ["test_tools.py", "test_ordered.py", "test_reading.py", "test_files.py", "test_documents.py", "test_secrets.py", "test_child.py", "test_com.py"],
     "app": ["test_app_code.py", "test_app_files.py", "test_app_install.py", "test_app_looks.py", "test_app_page.py", "test_app_talk.py"],
-    "web": ["test_browser_page.py", "test_browser_work.py", "test_whatsapp.py", "test_whatsapp_words.py"],
+    "web": ["test_browser_page.py", "test_browser_work.py", "test_whatsapp.py", "test_whatsapp_words.py", "test_handed_on.py"],
     "making": ["test_charts.py", "test_drawing.py", "test_drawing_page.py", "test_insets.py", "test_media.py", "test_camera.py", "test_sites.py"],
     "more": ["test_clipboard.py", "test_copying.py", "test_going_on.py", "test_languages.py", "test_languages_talk.py", "test_looks.py", "test_planned_jobs.py",
              "test_plans.py", "test_strip_and_rest.py", "test_study.py"],
