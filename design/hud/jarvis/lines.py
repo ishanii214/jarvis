@@ -1,11 +1,13 @@
-"""What Jarvis says by itself, in English and in Hindi."""
+"""What Jarvis says by itself, in English and in Hindi. What it can't do without in other languages is in tongues.py."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from jarvis.language import has_devanagari, language_of
+from jarvis.tongues import TONGUES
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -16,29 +18,40 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class Line:
+    """others: by language, as far as there are any. Any other language gets the English."""
+
     en: str
     hi: str
+    others: dict[str, str] = field(default_factory=dict, compare=False, repr=False)
 
     def said_in(self, language: Language) -> str:
-        return self.hi if language == "hi" else self.en
+        return self.hi if language == "hi" else self.others.get(language, self.en)
 
     def filled(self, **values: Line | str | int) -> Line:
         """With its gaps filled. Where a value is a line too, each language gets its own words."""
         return Line(
             self.en.format(**{name: value.en if isinstance(value, Line) else value for name, value in values.items()}),
             self.hi.format(**{name: value.hi if isinstance(value, Line) else value for name, value in values.items()}),
+            {language: text.format(**{name: value.said_in(language) if isinstance(value, Line) else value
+                                      for name, value in values.items()}) for language, text in self.others.items()},
         )
 
 
+def _known(name: str, en: str, hi: str) -> Line:
+    """One that stands in tongues.py too."""
+    return Line(en, hi, {code: tongue.lines[name] for code, tongue in TONGUES.items() if tongue.lines})
+
+
 # The Hindi never tells whether a man or a woman speaks.
-NOT_HEARD = Line("Sorry, I didn't catch that.", "माफ़ कीजिए, ठीक से सुनाई नहीं दिया।")
-PC_STAYS_ON = Line(
+NOT_HEARD = _known("not_heard", "Sorry, I didn't catch that.", "माफ़ कीजिए, ठीक से सुनाई नहीं दिया।")
+PC_STAYS_ON = _known(
+    "pc_stays_on",
     "I didn't catch that, so the PC stays on.",
     "ठीक से सुनाई नहीं दिया, इसलिए कंप्यूटर चालू रहेगा।",
 )
-YES_OR_NO = Line("Sorry, was that a yes or a no?", "माफ़ कीजिए, हाँ या ना? एक बार फिर बोलिए।")
+YES_OR_NO = _known("yes_or_no", "Sorry, was that a yes or a no?", "माफ़ कीजिए, हाँ या ना? एक बार फिर बोलिए।")
 ONLY_ENGLISH = Line("I only understand spoken English right now.", "अभी सिर्फ़ अंग्रेज़ी में बोली गई बात समझ आती है।")
-ONE_MOMENT = Line("One moment.", "एक मिनट।")
+ONE_MOMENT = _known("one_moment", "One moment.", "एक मिनट।")
 # Said as soon as the owner has asked for something to be done: for what is done in a moment, and for real work
 AT_ONCE = (
     Line("Right away, sir.", "जी सर, अभी।"),
@@ -50,19 +63,23 @@ GLADLY = (
     Line("Certainly, sir.", "बिल्कुल, सर।"),
     Line("Very good, sir.", "जी सर।"),
 )
-DONE = Line("Done.", "हो गया।")
-STEP_LIMIT = Line(
+DONE = _known("done", "Done.", "हो गया।")
+VIDEO_READY = Line("Your video is ready.", "आपका वीडियो तैयार है।")
+VIDEO_FAILED = Line("The video couldn't be made.", "वीडियो नहीं बन पाया।")
+STEP_LIMIT = _known(
+    "step_limit",
     "I've taken {n} steps on this and it isn't finished. Shall I carry on?",
     "इस पर {n} कदम हो चुके हैं और काम अभी बाकी है। आगे बढ़ूँ?",
 )
 COUNTDOWN = {
-    "shut_down": Line("Shutting down in thirty seconds.", "तीस सेकंड में कंप्यूटर शट डाउन हो जाएगा।"),
-    "restart": Line("Restarting in thirty seconds.", "तीस सेकंड में कंप्यूटर रीस्टार्ट हो जाएगा।"),
-    "sleep": Line("Going to sleep in thirty seconds.", "तीस सेकंड में कंप्यूटर स्लीप में चला जाएगा।"),
+    "shut_down": _known("shut_down", "Shutting down in thirty seconds.", "तीस सेकंड में कंप्यूटर शट डाउन हो जाएगा।"),
+    "restart": _known("restart", "Restarting in thirty seconds.", "तीस सेकंड में कंप्यूटर रीस्टार्ट हो जाएगा।"),
+    "sleep": _known("sleep", "Going to sleep in thirty seconds.", "तीस सेकंड में कंप्यूटर स्लीप में चला जाएगा।"),
 }
 
-REMINDER = Line("A reminder: {text}{end}", "याद दिला दूँ: {text}{end}")
-LATE_REMINDER = Line(
+REMINDER = _known("reminder", "A reminder: {text}{end}", "याद दिला दूँ: {text}{end}")
+LATE_REMINDER = _known(
+    "late_reminder",
     "While I was away you had a reminder for {when}: {text}{end}",
     "इस बीच {when} बजे का एक रिमाइंडर था: {text}{end}",
 )
@@ -73,9 +90,59 @@ LATE_UNREAD_REMINDER = "While I was away you had a reminder. It's on the screen.
 WEEKDAYS = "सोमवार मंगलवार बुधवार गुरुवार शुक्रवार शनिवार रविवार".split()
 MONTHS = "जनवरी फ़रवरी मार्च अप्रैल मई जून जुलाई अगस्त सितंबर अक्टूबर नवंबर दिसंबर".split()
 
+# What Jarvis says without being asked, see herald.py
+GOOD_MORNING = Line("Good morning{sir}.", "सुप्रभात।")
+TODAY_IS = Line("It's {day}.", "आज {day} है।")
+WEATHER_NOW = Line(
+    "In {city} it's {n} degrees now, {sky}, with a high of {high} today.",
+    "{city} में अभी {n} डिग्री है, {sky}, और आज {high} डिग्री तक जाएगा।",
+)
+HINDI_SKIES = {
+    "clear": "आसमान साफ़ है",
+    "partly": "हल्के बादल हैं",
+    "cloud": "बादल छाए हैं",
+    "fog": "कोहरा है",
+    "drizzle": "बूँदाबाँदी है",
+    "rain": "बारिश है",
+    "snow": "बर्फ़ गिर रही है",
+    "storm": "आँधी-तूफ़ान है",
+}
+TAKE_UMBRELLA = Line(
+    "Take an umbrella: the chance of rain is {n} percent.",
+    "छाता ले लीजिए, बारिश की संभावना {n} प्रतिशत है।",
+)
+ONE_REMINDER = Line("You have one reminder today, at {time}{about}.", "आज एक रिमाइंडर है, {time} बजे{about}।")
+MANY_REMINDERS = Line(
+    "You have {n} reminders today, the first at {time}{about}.",
+    "आज {n} रिमाइंडर हैं, पहला {time} बजे{about}।",
+)
+WHAT_IT_SAYS = ": {}"
+# What has become of a planned job, see plans.py
+PLAN_DONE = Line(
+    "While you were away I did what you had planned for {when}{about}. It's all in the window.",
+    "आपके पीछे मैंने {when} बजे का तय काम कर दिया है{about}। सब कुछ विंडो में है।",
+)
+PLAN_FAILED = Line(
+    "What you had planned for {when} didn't work{about}. The window says why.",
+    "{when} बजे का तय काम नहीं हो पाया{about}। वजह विंडो में है।",
+)
+PLAN_MISSED = Line(
+    "You had planned something for {when}, but I couldn't begin in time{about}. If you still want it, just say so.",
+    "{when} बजे के लिए एक काम तय था, पर मैं समय पर शुरू नहीं कर पाया{about}। अब भी चाहिए तो बस कह दीजिए।",
+)
+BATTERY_LOW = Line(
+    "The battery is down to {n} percent. Please plug in the charger.",
+    "बैटरी {n} प्रतिशत रह गई है। चार्जर लगा लीजिए।",
+)
+DISK_FULL = Line(
+    "Drive {drive} is almost full, with {n} gigabytes left. If you like, I can look for what takes up the space.",
+    "{drive} ड्राइव लगभग भर चुकी है, सिर्फ़ {n} जीबी जगह बची है। कहिए तो देख लूँ कि जगह किसने घेरी है।",
+)
+
 # The questions on cards. None may end like a yes, not even roughly: when the microphone catches Jarvis's own voice,
 # it must never agree.
-LOOK_FIRST = Line(
+LOOK_FIRST = _known(
+    "look_first",
     "There is something on the screen to check first. Shall I carry on?",
     "स्क्रीन पर एक चीज़ देख लीजिए। आगे बढ़ूँ?",
 )
@@ -169,10 +236,15 @@ LOOK_AT_SCREEN = Line(
     "I'd need to look at your screen for that. Shall I?",
     "इसके लिए आपकी स्क्रीन देखनी होगी। देखूँ?",
 )
+LOOK_THROUGH_CAMERA = Line(
+    "I'd need to look through the camera for that. Shall I?",
+    "इसके लिए कैमरे से देखना होगा। देखूँ?",
+)
 READ_CLIPBOARD = Line(
     "I'd need to read what you last copied. Shall I?",
     "इसके लिए आपका कॉपी किया हुआ टेक्स्ट पढ़ना होगा। पढ़ूँ?",
 )
+COPY_TEXT = Line("I'd like to copy a text for you. Shall I?", "आपके लिए एक टेक्स्ट कॉपी करना है। करूँ?")
 RUN_SKILL = Line("I'd like to run the {name} skill. Shall I?", "{name} नाम की स्किल चलानी है। चलाऊँ?")
 RUN_CHANGED_SKILL = Line(
     "The {name} skill has changed since you approved it. Shall I run it all the same?",
@@ -191,6 +263,11 @@ RUN_SCRIPT = Line(
     "इसके लिए एक छोटी स्क्रिप्ट चलानी होगी। चलाऊँ?",
 )
 USE_APP = Line("I'd need to use {app} for that. Shall I?", "इसके लिए {app} में जाना होगा। जाऊँ?")
+DELETE_TALKS = Line(
+    "I'd like to move earlier conversations to the Recycle Bin. Shall I?",
+    "पुरानी बातचीत रीसायकल बिन में डालनी है। डालूँ?",
+)
+PLAN_IT = Line("Shall I plan that? It's on the screen.", "यह स्क्रीन पर है। प्लान कर दूँ?")
 REMEMBER_IT = Line(
     "There is something on the screen that I could remember for good. Shall I?",
     "स्क्रीन पर एक बात है जो हमेशा के लिए याद रखी जा सकती है। याद रखूँ?",
@@ -199,6 +276,9 @@ EMPTY_BIN = Line(
     "That deletes what is in the Recycle Bin for good. Shall I?",
     "इससे रीसायकल बिन की सब चीज़ें हमेशा के लिए मिट जाएँगी। मिटाऊँ?",
 )
+
+# In other languages all problems are the same one. The window says which.
+TROUBLE = _known("trouble", "", "").others
 
 # By code, for the first sentence of what brain/problems.py says.
 PROBLEMS = {
@@ -238,12 +318,12 @@ def fixed_lines() -> list[Line]:
 
 
 def say_line(line: Line, language: Language, say: Callable[..., None]) -> None:
-    """Says it in one language. With Hindi goes the English, for the built-in voice."""
+    """Says it in one language. With any but English goes the English, for the built-in voice."""
     # voice/text.py needs this file too.
     from jarvis.voice.text import speakable
 
-    if language == "hi":
-        say(speakable(line.hi), speakable(line.en))
+    if (text := line.said_in(language)) != line.en:
+        say(speakable(text, language), speakable(line.en))
     else:
         say(speakable(line.en))
 
@@ -257,9 +337,19 @@ def reminder_line(text: str, when: Line | None = None) -> Line:
 def spoken_reminder(text: str, when: Line | None = None) -> Line:
     """The same for the voice. The built-in one only says that there is a reminder if it can't read the text."""
     line = reminder_line(text, when)
-    if language_of(text) != "hi":
+    if language_of(text) in ("en", None):
         return line
-    return Line(LATE_UNREAD_REMINDER if when else UNREAD_REMINDER, line.hi)
+    return Line(LATE_UNREAD_REMINDER if when else UNREAD_REMINDER, line.hi, line.others)
+
+
+def card_line(spoken: str, spoken_hindi: str) -> Line:
+    """The question of a card. What exactly it asks is on the screen, and there are few lines in other languages."""
+    return Line(spoken, spoken_hindi or spoken, LOOK_FIRST.others)
+
+
+def other_lines() -> list[str]:
+    """Those without gaps in all languages but English and Hindi. The voice gets them just as they are here."""
+    return [unicodedata.normalize("NFC", text) for tongue in TONGUES.values() for text in tongue.lines.values() if "{" not in text]
 
 
 def when_due(due: datetime, now: datetime) -> Line:

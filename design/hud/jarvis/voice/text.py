@@ -6,11 +6,21 @@ import re
 import unicodedata
 from collections.abc import Callable
 from difflib import SequenceMatcher
+from functools import cache
 from itertools import groupby, islice
 from typing import Literal
 
-from jarvis.language import LastLanguage, has_devanagari, is_foreign, language_now, language_of, words_of
+from jarvis.language import (
+    LastLanguage,
+    has_devanagari,
+    is_foreign,
+    language_now,
+    language_of,
+    language_to_say,
+    words_of,
+)
 from jarvis.lines import Line, say_line
+from jarvis.tongues import TONGUES
 from jarvis.voice.numbers import in_hindi_words
 
 LONGEST_SPOKEN = 6000
@@ -26,15 +36,19 @@ GREEK_SIGN = re.compile("(?<![\u0370-\u03ff\u1f00-\u1fff])[\u0370-\u03ff](?![\u0
 
 ABBREVIATIONS = {"mr", "mrs", "ms", "dr", "st", "prof", "no", "vs", "etc", "approx", "e.g", "i.e"}
 ABBREVIATIONS |= {"rs", "डॉ", "प्रो", "रु"}
-# The Hindi full stop needs no space behind it.
-SENTENCE_END = re.compile(r"""(?:[.!?…]+["'”’)\]]*(?=\s|$)|[।॥]+["'”’)\]]*)""")
+# The full stops of Hindi, Chinese and Japanese need no space behind them.
+SENTENCE_END = re.compile(r"""(?:[.!?…؟۔]+["'”’»)\]]*(?=\s|$)|[।॥。！？]+["'”’»」』）)\]]*)""")
 # An empty line, or a line that starts a list, a heading, a quote, a table or a code block.
 PARAGRAPH_END = re.compile(
     r"^[ \t]*(?:\n|[-*+•][ \t]|\d{1,3}[.)][ \t]|#{1,6}[ \t]|>|\||```|~~~)",
     re.MULTILINE,
 )
 
-SPOKEN_MARKS = set(" .,;:!?'\"()%&+-/°$₹@…–—’“”।॥")
+SPOKEN_MARKS = set(" .,;:!?'\"()%&+-/°$₹@…–—’“”।॥¿¡«»‘。、！？，；：「」『』（）・،؛؟۔״׳־")
+# Sindhi writes "and" and "in" with a sign.
+SIGNS_THAT_ARE_WORDS = set("\u06fd\u06fe")
+# Between letters they choose the form of a letter, or keep two words of one apart.
+JOINERS = set("\u200c\u200d")
 # They choose between the forms of a sign, and have no sound.
 FORM_MARKS = range(0xFE00, 0xFE10)
 CURRENCIES = {"£": ("pound", "pounds"), "€": ("euro", "euros"), "₹": ("rupee", "rupees"), "$": ("dollar", "dollars")}
@@ -70,18 +84,20 @@ class SpeechFeed:
     def __init__(self, say: Callable[..., None], language: LastLanguage | None = None) -> None:
         self._say = say
         self._language = language
-        self._is_hindi = False
+        self._is_foreign = False
         self.said_something = False
+        # For a request while nobody is there who could hear it.
+        self.is_silent = False
         self._text = ""
         self._done = 0
         self._open = False
 
     def start_request(self) -> None:
         self.drop()
-        self._is_hindi = self.said_something = False
+        self._is_foreign = self.said_something = False
 
     def begin(self) -> None:
-        self._text, self._done, self._open = "", 0, True
+        self._text, self._done, self._open = "", 0, not self.is_silent
 
     def add(self, text: str) -> None:
         if self._open:
@@ -98,15 +114,17 @@ class SpeechFeed:
         """Forgets what hasn't been said."""
         self._text, self._done, self._open = "", 0, False
 
-    def say_line(self, line: Line) -> None:
-        """For what Jarvis says by itself, in the language that the owner used last."""
+    def say_line(self, line: Line, language: str = "") -> None:
+        """For what Jarvis says by itself. It is in the language that the owner used last, if there is no other."""
+        if self.is_silent:
+            return
         self.said_something = True
-        say_line(line, language_now(self._language), self._say)
+        say_line(line, language or language_now(self._language), self._say)
 
     def say(self, text: str) -> None:
         """For an English text."""
         words = speakable(text)
-        if words:
+        if words and not self.is_silent:
             self.said_something = True
             self._say(words)
 
@@ -126,13 +144,14 @@ class SpeechFeed:
             self._read_out(sentence)
 
     def _read_out(self, sentence: str) -> None:
-        """Says a sentence of Claude's. The built-in voice knows no Hindi and stays silent from the first such one on,
-        because half an answer would be worse than none. It is all on the screen."""
-        words = speakable(sentence)
-        self._is_hindi = self._is_hindi or language_of(words) == "hi"
-        if not self._is_hindi:
+        """Says a sentence of Claude's. The built-in voice knows only English and stays silent from the first other one
+        on, because half an answer would be worse than none. It is all on the screen."""
+        now = language_now(self._language)
+        words = speakable(sentence, now)
+        self._is_foreign = self._is_foreign or language_to_say(words, now) not in ("en", None)
+        if not self._is_foreign:
             self.say(sentence)
-        elif words:
+        elif words and not self.is_silent:
             self.said_something = True
             self._say(words, "")
 
@@ -185,8 +204,8 @@ def in_english(text: str) -> str:
     return words if any(char.isalnum() for char in words) else ""
 
 
-def speakable(sentence: str) -> str:
-    """Turns markdown and signs into something that sounds right."""
+def speakable(sentence: str, now: str = "") -> str:
+    """Turns markdown and signs into something that sounds right. now: the language until here."""
     text = unicodedata.normalize("NFC", sentence)
     text = re.sub(r"!?\[([^\]]*)\]\([^)\s]*(?:\s[^)]*)?\)", r"\1", text)
     text = re.sub(r"(?:https?://|(?=www\.))([^\s/?#<>()]+)[^\s<>()]*?(?=[.,;:!?]*(?:[\s<>()]|$))", r"\1", text)
@@ -196,7 +215,11 @@ def speakable(sentence: str) -> str:
     text = re.sub(r"(?<!\w)_(\S.*?)_(?!\w)", r"\1", text)
     text = NOTHING_MORE.sub("", text)
     text = BETWEEN_DIGITS.sub(_apart, text)
-    text = in_hindi_words(text) if language_of(text) == "hi" else _in_english_words(text)
+    language = language_to_say(text, now)
+    if language == "hi":
+        text = in_hindi_words(text)
+    elif language in ("en", None):
+        text = _in_english_words(text)
     text = re.sub(r"[_\\\s]", " ", text)
     text = "".join(filter(_is_spoken, text))
     text = re.sub(r" {2,}", " ", text).strip()
@@ -211,7 +234,7 @@ def _apart(signs: re.Match[str]) -> str:
 def _is_spoken(char: str) -> bool:
     """Whether it counts for the voice. Hindi writes most of its vowels as marks on other letters."""
     is_mark = unicodedata.category(char) in ("Mn", "Mc") and ord(char) not in FORM_MARKS
-    return char.isalnum() or char in SPOKEN_MARKS or is_mark
+    return char.isalnum() or char in SPOKEN_MARKS | SIGNS_THAT_ARE_WORDS | JOINERS or is_mark
 
 
 def _spoken_part(stretch: str) -> tuple[str, bool]:
@@ -265,6 +288,14 @@ def _amount_in_words(match: re.Match[str]) -> str:
 
 # Its own name, as people write it and as a speech recogniser does.
 NAMES = ("jarvis", "jarvish", "jarwis", "जार्विस", "जारविस", "जर्विस", "जार्वीस", "जाविस", "जार्विश")
+# In other alphabets, with the greeting that may stand in front. Some of them put no space behind it.
+OTHER_NAMES = re.compile(
+    r"^\W*(?:(?:ਹੇ|হে|હે|ஹே|హే|ಹೇ|ഹേ|ହେ|ہے|هي|يا|헤이|ヘイ|ねえ|嘿|эй|привет|γεια|היי|เฮ้)[\s,،、，]*)?"
+    r"(?:ਜਾਰਵਿਸ|ਜਾਰਵਿਸ਼|জার্ভিস|জারভিস|জাৰ্ভিছ|જાર્વિસ|જારવિસ|ஜார்விஸ்|ஜாார்விஸ்|జార్విస్|ಜಾರ್ವಿಸ್|ജാർവിസ്|ଜାର୍ଭିସ|"
+    r"جاروس|جارویس|جارفيس|자비스|ジャービス|ジャーヴィス|贾维斯|賈維斯|джарвис|джарвіс|τζάρβις|ג׳רוויס|ג'רוויס|ג'ארוויס|"
+    r"จาร์วิส)[\s.,;:!?،؛؟۔、，。！？…–—-]*",
+    re.IGNORECASE,
+)
 WAKE_WORDS = re.compile(
     r"^\W*(?:(?:hey|hi|ok|okay|arre|हे|हेय|हाय|अरे|ओके)[\s,]+(?:travis|jervis|javis|{names})|{names})"
     r"(?![\w\u0900-\u0963]|['’]\w)[\s.,;:!?…।–—-]*".replace("{names}", "|".join(NAMES)),
@@ -363,7 +394,7 @@ YES_PHRASES = ENGLISH_YES | _phrases(
 
 def strip_wake_words(text: str) -> str:
     """Removes "Hey Jarvis" and the like from the beginning, as often as it is there."""
-    while (rest := WAKE_WORDS.sub("", text)) != text:
+    while (rest := OTHER_NAMES.sub("", WAKE_WORDS.sub("", text))) != text:
         text = rest
     return text
 
@@ -394,8 +425,43 @@ def place_of_name(text: str) -> Literal["called", "mentioned", ""]:
     return ""
 
 
-def is_stop(text: str) -> bool:
-    return " ".join(_normal(text)) in STOP_PHRASES
+def is_stop(text: str, now: str = "") -> bool:
+    """now: the language that the owner used last. Its words count too."""
+    return " ".join(_normal(text)) in STOP_PHRASES or any(
+        _bare_words(text) in _answers_in(language)[2] for language in _may_be_in(text, now)
+    )
+
+
+def _may_be_in(text: str, now: str) -> set[str | None]:
+    """A word or two may look like another language than the one until here, as "tabii ki" looks like Hindi."""
+    return {language_to_say(text, now), now}
+
+
+# These write no spaces between words, or put more behind a word of refusal.
+WITHOUT_SPACES = {"ja", "zh", "th", "ko"}
+
+
+@cache
+def _answers_in(language: str | None) -> tuple[set[str], set[str], set[str]]:
+    """How people say yes, no and stop in another language than English and Hindi."""
+    tongue = TONGUES.get(language)
+    if not tongue or not tongue.yes:
+        return set(), set(), set()
+    return _phrases(tongue.yes), _phrases(tongue.no), _phrases(tongue.stop)
+
+
+def _bare_words(text: str) -> str:
+    return " ".join(_plain(strip_wake_words(text).lower().replace("’", "'")))
+
+
+def _yes_or_no_in(language: str | None, text: str) -> Literal["yes", "no", "unclear"]:
+    yes, no, _ = _answers_in(language)
+    words = _bare_words(text)
+    if language in WITHOUT_SPACES:
+        is_no = any(word in words for word in no)
+    else:
+        is_no = any(f" {word} " in f" {words} " for word in no)
+    return "no" if is_no else "yes" if words in yes else "unclear"
 
 
 def is_spoken_stop(words: str) -> bool:
@@ -413,6 +479,11 @@ def names_what_to_stop(words: str) -> bool:
     return _is_made_of(_normal(" ".join(phrase)), STOPS_A_THING)
 
 
+def is_short_refusal(text: str) -> bool:
+    """A no or a stop, and hardly anything else."""
+    return is_stop(text) or (len(_plain(text)) <= LONGEST_REFUSAL and yes_or_no(text) == "no")
+
+
 def is_dont_stop(words: str) -> bool:
     parts = _split_at_stop(words)
     return parts is not None and not NOT_WORDS.isdisjoint(parts[0])
@@ -426,13 +497,21 @@ def _split_at_stop(text: str) -> tuple[list[str], list[str]] | None:
     return next(((words[:count], words[count:]) for count in counts if is_stop(" ".join(words[count:]))), None)
 
 
-def yes_or_no(text: str) -> Literal["yes", "no", "unclear"]:
-    """Any word of refusal makes it a no. Only what says nothing but yes is a yes, and never a question."""
-    words = _normal(text)
-    if not (NO_WORDS.isdisjoint(words) and NO_AT_FIRST.isdisjoint(words[:1])):
+def yes_or_no(text: str, now: str = "") -> Literal["yes", "no", "unclear"]:
+    """Any word of refusal makes it a no. Only what says nothing but yes is a yes, and never a question.
+
+    now: the language that the owner used last. Its words count too.
+    """
+    others = {_yes_or_no_in(language, text) for language in _may_be_in(text, now)}
+    if "no" in others:
         return "no"
-    is_meant = not re.search(r"\?|\.\.\.|…", text)
-    return "yes" if is_meant and _is_made_of(words, YES_PHRASES) else "unclear"
+    words = _normal(text)
+    is_yes = "yes" in others
+    # "na klar" is a German yes as a whole, whatever "na" is in Hindi.
+    if not is_yes and not (NO_WORDS.isdisjoint(words) and NO_AT_FIRST.isdisjoint(words[:1])):
+        return "no"
+    is_meant = not re.search(r"\?|\.\.\.|…|？|؟", text)
+    return "yes" if is_meant and (is_yes or _is_made_of(words, YES_PHRASES)) else "unclear"
 
 
 # In front of the name they are part of the call.
@@ -442,6 +521,12 @@ GREETINGS = _phrases(
     "are, arre, aray, array, haan, acha, accha, achha, suno, sun, sunna, oye, oi, yaar, bhai, namaste, shukriya"
 )
 
+# Said after a request, they change nothing about it.
+AFTERWORDS = _phrases(
+    "please, thanks, thank you, thank you so much, ok, okay, now, quickly, fast, sir, jarvis, hey jarvis, right, um, uh, "
+    "hmm, mm, ah, oh, ji, haan, bas, jaldi, jaldi se, abhi, theek hai, thik hai, shukriya, dhanyavaad, yaar, bhai, "
+    "प्लीज़, प्लीज, जी, हाँ, हां, बस, जल्दी, जल्दी से, अभी, ठीक है, शुक्रिया, धन्यवाद, थैंक यू, यार, भाई, जार्विस, हम्म, ओके"
+)
 # At the end of what was said they mean that more is to come. The recogniser's own marks say the same.
 MORE_TO_COME = _phrases(
     "a, an, the, to, of, for, and, or, but, with, in, on, at, from, by, my, your, his, her, their, our, is, are, was, "
@@ -454,7 +539,15 @@ ONLY_A_BEGINNING = _phrases(
     "open, search, find, send, write, create, make, build, set, tell, show, remind, turn, switch, add, put, give, message, "
     "text, call, close, start, can you, could you, i want, i want you, i need, please, tell me, show me, remind me"
 )
+# So many words a refusal has at most that counts although the recogniser wasn't certain of it
+LONGEST_REFUSAL = 4
 UNFINISHED_MARK = re.compile(r"(?:,|;|:|-|–|—|…|\.\.\.)\s*$")
+
+
+def adds_nothing(words: str) -> bool:
+    """Whether this, said right after a request, leaves it as it was."""
+    said = _plain(words.lower().replace("’", "'"))
+    return not said or _is_made_of(said, AFTERWORDS)
 
 
 def sounds_finished(words: str) -> bool:
