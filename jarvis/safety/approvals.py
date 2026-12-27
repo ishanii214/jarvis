@@ -13,11 +13,12 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Literal
 
 from jarvis import log
-from jarvis.safety.levels import Level
+from jarvis.lines import LOOK_FIRST
 
 if TYPE_CHECKING:
     from jarvis.cancel import CancelToken
     from jarvis.events import Event
+    from jarvis.safety.levels import Level
 
 Answer = Literal["yes", "session", "always", "no", "timeout", "stopped"]
 By = Literal["click", "typed", "voice"]
@@ -26,6 +27,7 @@ Remember = Literal["", "session", "always"]
 MINUTES = 2
 SETTLE_SECONDS = 0.7
 REMEMBER_LABELS = {"": "", "session": "Yes, until Jarvis closes", "always": "Always allow this skill"}
+ANSWER_FIRST = "Answer the card first: type yes or no, or press Esc for no."
 HIDDEN_WARNING = "This text contains hidden characters. They are shown in square brackets."
 
 # Control characters but tab and line feed, and everything else that takes no space or turns the direction of a text.
@@ -47,7 +49,7 @@ class Block:
 
 @dataclass(frozen=True)
 class Card:
-    """One question to the owner."""
+    """One question to the owner. spoken: the question itself, for the voice."""
 
     id: str
     tool: str
@@ -75,7 +77,7 @@ def make_card(
     spoken_hindi: str = "",
     minutes: int = MINUTES,
 ) -> Card:
-    """Makes a card on which nothing is hidden. One that needs a click never offers to remember, and asks no question."""
+    """Makes a card on which nothing is hidden. Without a question of its own, the voice asks the owner to look first."""
     shown_rows = [(label, visible(text)) for label, text in rows]
     shown_blocks = tuple(Block(visible(block.label), block.kind, visible(block.text)) for block in blocks)
     before = [title, *(text for _, text in rows), *(block.label + block.text for block in blocks)]
@@ -89,10 +91,10 @@ def make_card(
         rows=tuple(shown_rows),
         blocks=shown_blocks,
         yes=yes,
-        remember=remember if level == Level.ASK else "",
-        spoken=spoken if level == Level.ASK else "",
+        remember=remember,
+        spoken=spoken or LOOK_FIRST.en,
         minutes=minutes,
-        spoken_hindi=spoken_hindi if level == Level.ASK else "",
+        spoken_hindi=spoken_hindi or ("" if spoken else LOOK_FIRST.hi),
     )
 
 
@@ -185,8 +187,7 @@ class Approvals:
             # Whatever comes this soon was meant for something else.
             return False
         if choice == "yes":
-            needs_click = opened.card.level == Level.ASK_CLICK
-            return not (needs_click and by == "voice") and self._decide(opened, "yes", by)
+            return self._decide(opened, "yes", by)
         if choice in ("session", "always") and choice == opened.card.remember and by == "click":
             return self._decide(opened, choice, by)
         return False
@@ -221,7 +222,6 @@ def _describe(card: Card, seconds: float) -> Event:
         "type": "card",
         "id": card.id,
         "title": card.title,
-        "click_only": card.level == Level.ASK_CLICK,
         "rows": [list(row) for row in card.rows],
         "blocks": [{"label": block.label, "kind": block.kind, "text": block.text} for block in card.blocks],
         "yes": card.yes,

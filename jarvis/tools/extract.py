@@ -42,10 +42,13 @@ NOT_ADDED = frozenset({"/Link", "/Popup"})
 # The parts of Word's and PowerPoint's XML that matter, by their names without the prefix.
 NUMBERED = frozenset({"footnote", "endnote", "comment"})
 OPENED = frozenset({"p", "tr", "tc"}) | NUMBERED
+WORDS = frozenset({"t", "delText"})
+# What Word has tracked. The old words and the new ones both stand in the file, so the text says which is which.
+TRACKED = {"ins": "inserted", "del": "deleted", "moveFrom": "moved away", "moveTo": "moved here"}
 SIGNS = {"tab": "\t", "br": "\n", "cr": "\n", "noBreakHyphen": "-"}
-# Fallback repeats a text box for old programs. moveFrom and del are gone with tracked changes, and what ends in
-# PrChange is how something looked before. tabs and tabLst only say where tab stops are.
-LEFT_OUT = frozenset({"Fallback", "moveFrom", "del", "pPrChange", "tcPrChange", "tabs", "tabLst"})
+# Fallback repeats a text box for old programs. What ends in PrChange is how something looked before. tabs and tabLst
+# only say where tab stops are.
+LEFT_OUT = frozenset({"Fallback", "pPrChange", "tcPrChange", "tabs", "tabLst"})
 # Word has no more than 63 columns.
 MOST_COVERED = 62
 
@@ -329,12 +332,14 @@ class _Open:
     """A paragraph, row, cell or note that hasn't ended yet.
 
     lines: what has ended within it. Those of a row are its cells, and those of a paragraph stand in a box beside it.
+    change: the tracked change that the last words belong to. Its bracket is still open.
     is_shown: False for a cell that goes on from the one above it, and for the line that Word draws above the notes.
     """
 
     words: list[str] = field(default_factory=list)
     lines: list[str] = field(default_factory=list)
     mark: str = ""
+    change: str = ""
     covered: int = 0
     is_shown: bool = True
 
@@ -346,6 +351,7 @@ class _Walk:
         self.lines: list[str] = []
         self._marks = marks
         self._open: list[_Open] = []
+        self._changes: list[str] = []
         self._left_out = 0
         self._is_text = False
 
@@ -353,6 +359,9 @@ class _Walk:
         name = _plain(tag)
         if self._left_out or name in LEFT_OUT or (name == "fld" and about.get("type") == "slidenum"):
             self._left_out += 1
+        elif name in TRACKED:
+            author = _value(about, "author")
+            self._changes.append(TRACKED[name] + (f" by {author}" if author else ""))
         elif name in OPENED:
             self._open.append(self._begin_note(name, about) if name in NUMBERED else _Open())
         elif self._open:
@@ -360,23 +369,33 @@ class _Walk:
 
     def text(self, text: str) -> None:
         if self._is_text and self._open and not self._left_out:
-            self._open[-1].words.append(text)
+            self._say(text, self._open[-1])
 
     def end(self, tag: str) -> None:
         name = _plain(tag)
         if self._left_out:
             self._left_out -= 1
-        elif name == "t":
+        elif name in TRACKED:
+            self._changes.pop()
+        elif name in WORDS:
             self._is_text = False
         elif name in OPENED:
             done = self._open.pop()
             (self._open[-1].lines if self._open else self.lines).extend(_finished(name, done))
 
+    def _say(self, text: str, here: _Open) -> None:
+        """Word cuts a change into many pieces. Those that follow each other share a pair of brackets."""
+        change = ", ".join(self._changes)
+        if change != here.change:
+            here.words.append(("]" if here.change else "") + (f"[{change}: " if change else ""))
+            here.change = change
+        here.words.append(text)
+
     def _add(self, name: str, about: dict[str, str], here: _Open) -> None:
-        if name == "t":
+        if name in WORDS:
             self._is_text = True
         elif name in SIGNS:
-            here.words.append(SIGNS[name])
+            self._say(SIGNS[name], here)
         elif name == "numId":
             here.mark = "" if _value(about) == "0" else "- "
         elif name == "gridSpan":
@@ -384,7 +403,7 @@ class _Walk:
         elif name == "vMerge":
             here.is_shown = _value(about) == "restart"
         elif name.removesuffix("Reference") in NUMBERED:
-            here.words.append(self._marks.of(name.removesuffix("Reference"), about))
+            self._say(self._marks.of(name.removesuffix("Reference"), about), here)
 
     def _begin_note(self, name: str, about: dict[str, str]) -> _Open:
         # Only the line above the notes has a type.
@@ -396,7 +415,7 @@ class _Walk:
 
 def _finished(name: str, done: _Open) -> list[str]:
     if name == "p":
-        return [done.mark + "".join(done.words), *done.lines]
+        return [done.mark + "".join(done.words) + ("]" if done.change else ""), *done.lines]
     if name == "tr":
         return ["\t".join(done.lines).rstrip("\t")]
     text = _in_one_line(done.lines) if done.is_shown else ""

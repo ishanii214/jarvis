@@ -75,29 +75,40 @@ PASSWORD_WORDS = (
     "recoverycode",
     "seedphrase",
 )
-PLAIN_TEXT = frozenset(".txt .md .csv .tsv .log .json .yaml .yml .toml .xml .srt .vtt .tex .rst".split())
-SAFE_TO_OPEN = frozenset(
-    ".txt .md .csv .tsv .log .rtf .pdf .docx .xlsx .pptx .odt .ods .odp .epub "
+# Without .xml: a browser runs the scripts in it, and can get to it from any page.
+PLAIN_TEXT = frozenset(".txt .md .csv .tsv .log .json .yaml .yml .toml .srt .vtt .tex .rst".split())
+SAFE_TO_OPEN = PLAIN_TEXT | frozenset(
+    ".rtf .pdf .docx .xlsx .pptx .odt .ods .odp .epub .zip "
     ".png .jpg .jpeg .gif .bmp .webp .tif .tiff .heic "
     ".mp3 .wav .flac .m4a .aac .ogg .opus .wma "
     ".mp4 .mkv .mov .avi .webm .wmv .m4v".split()
 )
 WEB_PAGES = frozenset((".html", ".htm"))
+# In Documents. PowerShell runs what is in them whenever it starts.
+RUN_BY_THEMSELVES = {"powershell", "windowspowershell"}
 PARTS_OF_PAGES = WEB_PAGES | {".css"}
 
 SECRET = Ruling(Level.BLOCK, "Jarvis never touches passwords, keys or browser data.")
 PROTECTED = Ruling(Level.BLOCK, "That folder belongs to Windows, to a program or to Jarvis itself.")
-READ_ELSEWHERE = Ruling(Level.ASK, "This file is outside your own folders.")
+READ_ELSEWHERE = Ruling(Level.ASK, "This file is outside your own folders.", "read")
 READ_PASSWORDS = Ruling(Level.ASK, "The name of this file suggests that it holds passwords.")
-OPEN_UNKNOWN = Ruling(Level.ASK_CLICK, "This kind of file can run a program, or isn't one Jarvis knows.")
-WRITE_ELSEWHERE = Ruling(Level.ASK, "This is outside your own folders.")
-WRITE_REPLACES = Ruling(Level.ASK, "This replaces a file you already have.")
-WRITE_UNKNOWN = Ruling(Level.ASK_CLICK, "This kind of file can be run as a program, or isn't one Jarvis knows.")
-WRITE_PAGE = Ruling(Level.ASK, "This is a web page or a part of one. A web page can run scripts in your browser.")
-MOVE = Ruling(Level.ASK, "This moves or renames something you have.")
-RENAME_UNKNOWN = Ruling(Level.ASK_CLICK, "The new name turns this into a kind of file that Jarvis doesn't know as safe.")
-DELETE_FILE = Ruling(Level.ASK, "This deletes a file.")
-DELETE_FOLDER = Ruling(Level.ASK_CLICK, "This deletes a folder with everything in it.")
+OPEN_PAGE = Ruling(Level.ASK, "Jarvis didn't make this web page. A web page can run scripts in your browser.", "open")
+OPEN_UNKNOWN = Ruling(Level.ASK, "This kind of file can run a program, or isn't one Jarvis knows.")
+WRITE_ELSEWHERE = Ruling(Level.ASK, "This is outside your own folders.", "write")
+WRITE_REPLACES = Ruling(Level.ASK, "This replaces a file you already have.", "write")
+WRITE_UNKNOWN = Ruling(Level.ASK, "This kind of file can be run as a program, or isn't one Jarvis knows.", "write")
+WRITE_PAGE = Ruling(
+    Level.ASK, "This is a web page or a part of one. A web page can run scripts in your browser.", "write"
+)
+WRITE_LOOSE_PAGE = Ruling(
+    Level.ASK, "This web page can also run scripts from other files, which you don't see here.", "write"
+)
+WRITE_PROFILE = Ruling(Level.ASK, "PowerShell runs what is in this folder by itself, whenever it starts.")
+MOVE = Ruling(Level.ASK, "This moves or renames something you have.", "move")
+MANY = Ruling(Level.ASK, "These are many at once.")
+RENAME_UNKNOWN = Ruling(Level.ASK, "The new name turns this into a kind of file that Jarvis doesn't know as safe.")
+DELETE_FILE = Ruling(Level.ASK, "This deletes a file.", "delete")
+DELETE_FOLDER = Ruling(Level.ASK, "This deletes a folder with everything in it.")
 
 
 class PathRefused(Exception):
@@ -149,6 +160,10 @@ class Landmarks:
     def is_dry_run(self) -> bool:
         """A trial run keeps a home folder of its own inside Jarvis's."""
         return is_inside(self.home, self.root)
+
+    @cached_property
+    def attached(self) -> Path:
+        return _real(self.paths.attached)
 
     @cached_property
     def browser(self) -> Path:
@@ -239,7 +254,7 @@ def ending(path: Path) -> str:
 
 
 def is_inside(path: Path, folder: Path) -> bool:
-    """Compares whole names, so that C:\\jarviss2 is not inside C:\\jarviss."""
+    """Compares whole names, so that C:\\Jarvis2 is not inside C:\\Jarvis."""
     return _names(path)[: len(_names(folder))] == _names(folder)
 
 
@@ -252,6 +267,11 @@ def is_at_home(path: Path, is_folder: bool, marks: Landmarks) -> bool:
         if any(name.startswith(".") for name in (below if is_folder else below[:-1])):
             return False
     return bool(around)
+
+
+def is_attached(t: Target, marks: Landmarks) -> bool:
+    """Whether it is a file that the owner has attached to a message. Then they have handed it to Jarvis themselves."""
+    return t.exists and not t.is_folder and is_inside(t.path, marks.attached)
 
 
 def is_secret(path: Path, marks: Landmarks) -> bool:
@@ -285,34 +305,60 @@ def judge_list(t: Target, p: Paths | Landmarks) -> Ruling:
 
 
 def judge_read(t: Target, p: Paths | Landmarks) -> Ruling:
-    if is_secret(t.path, landmarks(p)):
+    marks = landmarks(p)
+    if is_secret(t.path, marks):
         return SECRET
     return strictest(
         READ_PASSWORDS if suggests_passwords(t.path.name) else ALLOWED,
-        ALLOWED if t.at_home else READ_ELSEWHERE,
+        ALLOWED if t.at_home or is_attached(t, marks) else READ_ELSEWHERE,
     )
 
 
 def judge_open(t: Target, p: Paths | Landmarks, *, is_own: bool = False) -> Ruling:
-    """is_own: Jarvis wrote all that is in it. For a web page, the owner has said yes to every word of that."""
+    """is_own: Jarvis wrote all that is in it, and if it is a web page, nothing else can run in it."""
     if is_secret(t.path, landmarks(p)):
         return SECRET
     kind = ending(t.path)
-    is_safe = kind in SAFE_TO_OPEN or (is_own and kind in WEB_PAGES)
-    return ALLOWED if t.is_folder or is_safe else OPEN_UNKNOWN
+    if t.is_folder or kind in SAFE_TO_OPEN:
+        return ALLOWED
+    if kind in WEB_PAGES:
+        return ALLOWED if is_own else OPEN_PAGE
+    return OPEN_UNKNOWN
 
 
-def judge_write(t: Target, p: Paths | Landmarks, *, adds: bool = False, is_own: bool = False) -> Ruling:
-    """adds: what is in the file stays there. is_own: Jarvis wrote all that is in it."""
+def judge_write(
+    t: Target,
+    p: Paths | Landmarks,
+    *,
+    adds: bool = False,
+    is_own: bool = False,
+    is_loose: bool = False,
+    is_document: bool = False,
+) -> Ruling:
+    """adds: what is in the file stays there. is_own: Jarvis wrote all that is in it.
+    is_loose: a web page that can run what is in other files. is_document: Jarvis puts the file together itself, out of
+    parts that can't run.
+    """
     if ending(t.path) in PARTS_OF_PAGES:
-        # Whatever goes into a page needs a yes, also into one of Jarvis's own, because judge_open() relies on that.
-        return strictest(_judge_change(t.path, landmarks(p)), ALLOWED if t.at_home else WRITE_ELSEWHERE, WRITE_PAGE)
+        # Whatever goes into a page has to be wanted, also into one of Jarvis's own, because judge_open() relies on that.
+        return strictest(
+            _judge_change(t.path, landmarks(p)),
+            WRITE_LOOSE_PAGE if is_loose else ALLOWED,
+            ALLOWED if t.at_home else WRITE_ELSEWHERE,
+            WRITE_PAGE,
+        )
     return strictest(
         _judge_change(t.path, landmarks(p)),
-        ALLOWED if ending(t.path) in PLAIN_TEXT else WRITE_UNKNOWN,
+        ALLOWED if RUN_BY_THEMSELVES.isdisjoint(_names(t.path)[:-1]) else WRITE_PROFILE,
+        ALLOWED if is_document or ending(t.path) in PLAIN_TEXT else WRITE_UNKNOWN,
         WRITE_REPLACES if t.exists and not (adds or is_own) else ALLOWED,
         ALLOWED if t.at_home else WRITE_ELSEWHERE,
     )
+
+
+def judge_make(t: Target, p: Paths | Landmarks) -> Ruling:
+    """Judges making a new video, sound or picture. Nothing in such a file can run."""
+    return strictest(_judge_change(t.path, landmarks(p)), ALLOWED if t.at_home else WRITE_ELSEWHERE)
 
 
 def judge_move(source: Target, destination: Target, p: Paths | Landmarks) -> Ruling:
@@ -321,7 +367,7 @@ def judge_move(source: Target, destination: Target, p: Paths | Landmarks) -> Rul
     new_kind = ending(destination.path)
     changes_kind = not source.is_folder and not destination.is_folder and new_kind != ending(source.path)
     return strictest(
-        _judge_change(source.path, marks),
+        ALLOWED if is_attached(source, marks) else _judge_change(source.path, marks),
         _judge_change(destination.path, marks),
         PROTECTED if _is_fixed(source.path, marks) else ALLOWED,
         RENAME_UNKNOWN if changes_kind and new_kind not in SAFE_TO_OPEN else ALLOWED,
@@ -329,12 +375,13 @@ def judge_move(source: Target, destination: Target, p: Paths | Landmarks) -> Rul
     )
 
 
-def judge_delete(t: Target, p: Paths | Landmarks) -> Ruling:
+def judge_delete(t: Target, p: Paths | Landmarks, *, is_named: bool = False) -> Ruling:
+    """is_named: the owner has called this folder by its name."""
     marks = landmarks(p)
     return strictest(
         _judge_change(t.path, marks),
         PROTECTED if _is_fixed(t.path, marks) else ALLOWED,
-        DELETE_FOLDER if t.is_folder else DELETE_FILE,
+        DELETE_FOLDER if t.is_folder and not is_named else DELETE_FILE,
     )
 
 

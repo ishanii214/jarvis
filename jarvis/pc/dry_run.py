@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import threading
 from datetime import datetime
 from io import BytesIO
 from typing import TYPE_CHECKING
@@ -39,6 +40,10 @@ class DryRunPc:
         self._muted = False
         self._brightness = 50
         self._starts_with_windows = False
+        self._copied = "dry run clipboard"
+        self._in_bin = 3, 4_500_000
+        # Two that write at the same time would spoil each other's line.
+        self._lock = threading.Lock()
 
     def installed_apps(self) -> list[AppEntry]:
         self._note("installed_apps")
@@ -100,25 +105,41 @@ class DryRunPc:
         self._starts_with_windows = on
 
     def screenshot(self) -> bytes:
-        from PIL import Image, ImageDraw
-
         self._note("screenshot")
-        picture = Image.new("RGB", SCREEN, "#0B1520")
-        middle = (SCREEN[0] // 2, SCREEN[1] // 2)
-        ImageDraw.Draw(picture).text(middle, "DRY RUN", fill="#DCE8F2", anchor="mm", font_size=96)
-        file = BytesIO()
-        picture.save(file, "JPEG", quality=85)
-        return file.getvalue()
+        return _drawn("DRY RUN")
+
+    def camera_picture(self, token: CancelToken) -> bytes:
+        self._note("camera_picture")
+        return _drawn("DRY RUN CAMERA")
 
     def clipboard_text(self) -> str | None:
         self._note("clipboard_text")
-        return "dry run clipboard"
+        return self._copied
+
+    def copy_text(self, text: str, html: str = "") -> None:
+        self._note("copy_text", text=text, html=html)
+        self._copied = text
 
     def recycle(self, path: Path) -> None:
         self._note("recycle", path=str(path))
         bin_folder = self._paths.data / "recycled"
         bin_folder.mkdir(parents=True, exist_ok=True)
         shutil.move(path, unused(bin_folder / path.name))
+
+    def bin_content(self) -> tuple[int, int]:
+        self._note("bin_content")
+        return self._in_bin
+
+    def empty_bin(self) -> None:
+        self._note("empty_bin")
+        self._in_bin = 0, 0
+
+    def open_in_windows(self, address: str) -> None:
+        self._note("open_in_windows", address=address)
+
+    def app_icon(self, app: AppEntry) -> bytes | None:
+        self._note("app_icon", app=app.name)
+        return None
 
     def powershell(self, script: str, seconds: int, token: CancelToken) -> ChildResult:
         self._note("powershell", script=script, seconds=seconds)
@@ -130,8 +151,19 @@ class DryRunPc:
 
     def _note(self, name: str, /, **args: str | int | bool) -> None:
         line = {"time": datetime.now().isoformat(timespec="milliseconds"), "action": name, "args": args}
-        with open(self._paths.dry_run_log, "a", encoding="utf-8") as file:
+        with self._lock, open(self._paths.dry_run_log, "a", encoding="utf-8") as file:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+
+def _drawn(words: str) -> bytes:
+    from PIL import Image, ImageDraw
+
+    picture = Image.new("RGB", SCREEN, "#0B1520")
+    middle = (SCREEN[0] // 2, SCREEN[1] // 2)
+    ImageDraw.Draw(picture).text(middle, words, fill="#DCE8F2", anchor="mm", font_size=96)
+    file = BytesIO()
+    picture.save(file, "JPEG", quality=85)
+    return file.getvalue()
 
 
 def _not_started() -> ChildResult:

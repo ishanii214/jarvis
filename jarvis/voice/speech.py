@@ -5,6 +5,7 @@ The sound comes from ElevenLabs as long as that works, and otherwise from Piper,
 
 from __future__ import annotations
 
+import contextlib
 import threading
 import time
 from collections import deque
@@ -20,7 +21,7 @@ from jarvis.cancel import Cancelled, CancelToken
 from jarvis.events import Changes
 from jarvis.voice.devices import SPOKEN_RATE, DeviceProblem
 from jarvis.voice.elevenlabs import ServiceProblem
-from jarvis.voice.level import LevelMeter, level_of
+from jarvis.voice.level import SILENCE, LevelMeter, Sound, Tones
 from jarvis.voice.text import in_english, pieces
 
 if TYPE_CHECKING:
@@ -77,7 +78,7 @@ class Speaker:
         models: Models,
         voice_speaker: int,
         on_change: Callable[[bool], None],
-        on_level: Callable[[int], None],
+        on_level: Callable[[Sound], None],
         service: VoiceService | None = None,
     ) -> None:
         self.on = True
@@ -89,6 +90,9 @@ class Speaker:
         self._voice_speaker = voice_speaker
         self._service = service
         self._meter = LevelMeter(on_level)
+        self._tones = Tones(SPOKEN_RATE, has_noise=False)
+        # What has been written, with the time at which it is heard
+        self._sounds: deque[tuple[float, Sound]] = deque()
         self._speaking: Changes[bool] = Changes(on_change, known=False)
         self._changed = threading.Condition()
         self._waiting: deque[_Sentence] = deque()
@@ -98,6 +102,7 @@ class Speaker:
         self._stays_built_in = False
         self._request: CancelToken | None = None
         self._wants_chime = False
+        self._will_speak_soon = False
         self._is_paused = False
         self._is_stopping = False
         self._had_trouble = False
@@ -182,6 +187,12 @@ class Speaker:
     def chime(self) -> None:
         with self._changed:
             self._wants_chime = self.on
+            self._changed.notify_all()
+
+    def get_ready(self) -> None:
+        """There will soon be something to say, and then the loudspeaker is open already."""
+        with self._changed:
+            self._will_speak_soon = self.on
             self._changed.notify_all()
 
     def stop(self) -> None:
@@ -346,22 +357,32 @@ class Speaker:
 
     def _play_next(self) -> None:
         with self._changed:
-            self._changed.wait_for(lambda: self._is_stopping or self._wants_chime or self._can_play_next(), 1.0)
+            self._changed.wait_for(self._has_something_to_do, 1.0)
             if self._is_stopping:
                 return
+            soon, self._will_speak_soon = self._will_speak_soon, False
             chime, self._wants_chime = self._wants_chime, False
-            if not chime:
-                if not self._can_play_next():
-                    return
-                self._playing = self._waiting.popleft()
-                self.current = self._playing.text
-                self._changed.notify_all()
-            sentence = self._playing
+            sentence = None if chime else self._take_next()
         if chime:
             self._loudspeaker.write(CHIME)
             self._loudspeaker.finish()
-        else:
+        elif sentence:
             self._play(sentence)
+        elif soon:
+            # If it can't be opened, the first sentence will find that out and say so.
+            with contextlib.suppress(DeviceProblem):
+                self._loudspeaker.prepare()
+
+    def _has_something_to_do(self) -> bool:
+        return self._is_stopping or self._wants_chime or self._will_speak_soon or self._can_play_next()
+
+    def _take_next(self) -> _Sentence | None:
+        if not self._can_play_next():
+            return None
+        self._playing = self._waiting.popleft()
+        self.current = self._playing.text
+        self._changed.notify_all()
+        return self._playing
 
     def _can_play_next(self) -> bool:
         if self._is_paused or not self._waiting:
@@ -369,16 +390,13 @@ class Speaker:
         return self._waiting[0].is_complete or len(self._waiting[0].sound) > 0
 
     def _play(self, sentence: _Sentence) -> None:
-        levels: deque[tuple[float, int]] = deque()
         while (block := self._next_block(sentence)) is not None:
-            levels.append((time.monotonic() + self._loudspeaker.delay, level_of(block)))
-            self._loudspeaker.write(block)
-            while levels and levels[0][0] <= time.monotonic() and self._playing is sentence:
-                self._meter.show(levels.popleft()[1])
+            self._write(block, self._tones.hear(block), sentence)
         if self._playing is sentence:
             if self._waiting:
-                self._loudspeaker.write(PAUSE)
+                self._write(PAUSE, SILENCE, sentence)
             else:
+                self._show_the_rest(sentence)
                 self._loudspeaker.finish()
         if self._playing is sentence:
             if self._had_trouble:
@@ -386,7 +404,24 @@ class Speaker:
                 self.on_trouble("")
             self._end_sentence()
         else:
+            self._sounds.clear()
             self._meter.rest()
+
+    def _write(self, block: np.ndarray, sound: Sound, sentence: _Sentence) -> None:
+        self._sounds.append((time.monotonic() + self._loudspeaker.delay, sound))
+        self._loudspeaker.write(block)
+        while self._sounds and self._sounds[0][0] <= time.monotonic() and self._playing is sentence:
+            self._meter.show(self._sounds.popleft()[1])
+
+    def _show_the_rest(self, sentence: _Sentence) -> None:
+        """The last words are still to be heard when all of them have been written."""
+        while self._sounds:
+            when, sound = self._sounds.popleft()
+            with self._changed:
+                self._changed.wait_for(lambda: self._playing is not sentence, max(0.0, when - time.monotonic()))
+            if self._playing is not sentence:
+                return
+            self._meter.show(sound)
 
     def _next_block(self, sentence: _Sentence) -> np.ndarray | None:
         """The next piece of its sound, as soon as it has arrived. None: there is nothing more to play of it."""
@@ -417,6 +452,7 @@ class Speaker:
             self.current = ""
         self._tell()
         if not self.speaking:
+            self._sounds.clear()
             self._meter.rest()
 
 

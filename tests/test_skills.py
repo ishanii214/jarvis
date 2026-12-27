@@ -21,7 +21,7 @@ import jarvis.pc.child as child
 from bench import change_number
 from fake_claude import GOOD_CODE, GOOD_TESTS, MORE_CODE, MORE_TESTS, WRONG_CODE, WRONG_TESTS, FakeClaude
 from helpers import FILLS_THE_MEMORY, PROGRAM, InThread, Watched, command_line, constant, exact, exact_json, make_paths, marked, replace_everywhere, squeeze, wait_until
-from jarvis.brain.client import ClaudeClient
+from jarvis.brain.claude.client import ClaudeClient
 from jarvis.brain.cost import Meter
 from jarvis.cancel import Cancelled, CancelToken
 from jarvis.errors import Blocked, Declined, ToolFailed
@@ -29,7 +29,6 @@ from jarvis.paths import make_folders
 from jarvis.pc.child import child_environment
 from jarvis.safety.approvals import Approvals, Card
 from jarvis.safety.levels import Level
-from jarvis.settings import Settings
 from jarvis.skills.agents import Agents
 from jarvis.skills.builder import Builder
 from jarvis.skills.library import Library
@@ -53,7 +52,7 @@ class Shop:
         self.library = Library(self.paths.skills)
         client = ClaudeClient(fake.key, fake.url)
         approvals = Approvals(self.events.append, self._opened, lambda card, answer: None, seconds, settle=0)
-        agents = Agents(lambda: client, lambda: plain, Settings("claude-opus-5-6", "medium", 0.5, 95, True, True), self.meter, self.paths)
+        agents = Agents(lambda: client, lambda: plain, lambda: "claude-opus-5-6", self.meter, self.paths)
         self.approvals = approvals
         self.builder = Builder(agents=agents, library=self.library, runner=Runner(self.paths, child_environment(self.paths, False)), approvals=approvals,
                                emit=self.events.append)
@@ -223,7 +222,8 @@ def test_d04_the_first_card(shop: Callable[..., Shop], play: str, title: str, ro
     s = shop()
     s.build(play)
     (card,) = s.cards
-    assert (card.tool, card.level, card.title, card.yes, card.remember, card.minutes) == ("build_skill", Level.ASK_CLICK, title, yes, "", 10)
+    assert (card.tool, card.level, card.title, card.yes, card.remember, card.minutes) == ("build_skill", Level.ASK, title, yes, "", 10)
+    assert card.spoken == f"A new skill for that is written, and it's on the screen. Shall I test it and {'save' if play == 'missing' else 'run'} it?"
     assert list(card.rows) == [("Skill", "count words: Counts the words in a text."), ("Planned files", "None"), ("Planned network use", "None"),
                                ("Planned apps", "None"), ("What happens", happens), ("Warning", WARNING), ("Round", round)]
     assert [(b.label, b.text.replace("text (not", "text = (not")) for b in card.blocks] == [     # 6.4 allows both ways to write a missing one

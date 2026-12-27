@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from jarvis.brain.tool import tool
 from jarvis.lines import START_WITH_WINDOWS
 from jarvis.safety.approvals import make_card
 from jarvis.safety.levels import ALLOWED, Level, Ruling
@@ -11,7 +12,7 @@ from jarvis.safety.levels import ALLOWED, Level, Ruling
 if TYPE_CHECKING:
     from jarvis.tools.registry import Services
 
-OPENS_BY_ITSELF = Ruling(Level.ASK, "Jarvis would open by itself from then on.")
+OPENS_BY_ITSELF = Ruling(Level.ASK, "Jarvis would open by itself from then on.", "startup")
 WHAT_HAPPENS = (
     "Jarvis opens by itself, minimised, whenever you sign in. If the microphone is on, it listens for "
     '"Hey Jarvis" from then on. It needs about 700 MB of memory.'
@@ -20,9 +21,7 @@ TO_UNDO_IT = "Tell Jarvis, or switch it off in Windows under Settings, Apps, Sta
 
 
 def tools(s: Services) -> list[Any]:
-    from anthropic import beta_tool
-
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def start_with_windows(on: bool) -> str:
         """Have Jarvis open by itself, minimised, whenever the owner signs in to Windows, or stop that. Reminders sound only while Jarvis is open.
 

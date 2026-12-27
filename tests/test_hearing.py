@@ -9,11 +9,12 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-from fake_elevenlabs import LISTENS_FOR, FakeElevenLabs
+from fake_elevenlabs import FakeElevenLabs
 from talking import CALL, FRAME, IN_ENGLISH, LANGUAGES, Talker
 
-FULL = {"model_id": "scribe_v3", "file_format": "pcm_s16le_16", "tag_audio_events": "false"} | LISTENS_FOR[LANGUAGES]
-YES_OR_NO, CLICK = "Sorry, was that a yes or a no?", "That one needs a click."
+FULL = {"model_id": "scribe_v3", "file_format": "pcm_s16le_16", "tag_audio_events": "false"} | {
+    "both": {"language_code": "hi", "secondary_language_codes": "en"}, "en": {"language_code": "en"}}[LANGUAGES]
+YES_OR_NO = "Sorry, was that a yes or a no?"
 HERE = f"listens on this PC{IN_ENGLISH}"
 FOR_NOW = "for now. It tries again by itself."
 NOT_AGAIN = "until the next start."
@@ -24,6 +25,12 @@ def place(part: bytes, whole: np.ndarray) -> int:
     at = whole.tobytes().find(part)
     assert at >= 0 and at % (2 * FRAME) == 0 and len(part) % (2 * FRAME) == 0, "these aren't the samples of the microphone"
     return at // (2 * FRAME)
+
+
+def span(part: bytes, whole: np.ndarray) -> tuple[int, int]:
+    """The first frame of a part of the recording, and the one after its last."""
+    first = place(part, whole)
+    return first, first + len(part) // (2 * FRAME)
 
 
 def ask(j: Talker, words: int = 12) -> tuple[np.ndarray, int]:
@@ -59,9 +66,8 @@ def test_h12_only_what_was_said(talker: Callable[..., Talker], eleven: FakeEleve
     assert asked(j, mark) == "What time is it?"
     [request] = eleven.of("hear")
     assert request["body"] == FULL and request["path"] == "/v1/speech-to-text" and request["query"] == {}
-    # From 14 frames before the hit, which is in frame 26, until 10 or 11 quiet frames have followed frame 38
-    first = place(request["file"], heard)
-    assert first == 12 and 48 <= first + len(request["file"]) // (2 * FRAME) <= 51
+    # From 14 frames before the hit, which is in frame 26, until 3 quiet frames have followed frame 38. It has been sent while the owner was still speaking.
+    assert span(request["file"], heard) == (12, 42)
     assert j.whisper.recordings == [] and j.notices == {}
     silence(j)
 
@@ -102,15 +108,18 @@ def test_h13_whisper_does_it(talker: Callable[..., Talker], eleven: FakeElevenLa
     assert asked(j, mark) == "what is the weather like"
     requests = eleven.of("hear")
     samples = [r["file"] if "file_format" in r["body"] else r["file"][44:] for r in requests]           # a wav file begins with 44 bytes about itself
-    assert samples == [samples[0]] * times
+    # The first try goes out while the owner speaks. What comes after it knows all that was recorded until Jarvis took it for the end.
+    everything = j.whisper.recordings[0]
+    (first, end), whole = span(everything, heard), [everything] * (times - 1)
+    assert first == 12 and 48 <= end <= 51 and span(samples[0], heard) == (12, 42) and samples[1:] == whole
     if play in ("page", "field", "unknown", "model"):
         assert requests[1]["body"] == {"model_id": "scribe_v3"}, "the second try is in the modest form"
     else:
         assert all(r["body"] == FULL for r in requests)
-    assert j.whisper.recordings == [samples[0]] and place(samples[0], heard) == 12
+    assert len(j.whisper.recordings) == 1
     # 4 s and a quarter of the recording, with the repeats. Then Whisper has it, and here it answers at once.
     took = j.events.times[j.events.until("user", mark, spoken=True)] - requests[0]["at"]
-    assert took < 4 + len(samples[0]) / 2 / 16_000 / 4 + 1, f"{took:.1f} s"
+    assert took < 4 + len(everything) / 2 / 16_000 / 4 + 1, f"{took:.1f} s"
     j.events.until("notice", mark, 5, id=number)
     assert {i: n["text"] for i, n in j.notices.items()} == {number: text}
     silence(j)
@@ -166,7 +175,8 @@ def test_h14_a_second_opinion(talker: Callable[..., Talker], eleven: FakeElevenL
         assert j.notices == {}
         _, mark = ask(j)
         assert asked(j, mark) == words and len(eleven.of("hear")) == n and len(j.whisper.recordings) == n
-        assert j.whisper.recordings[-1] == eleven.of("hear")[-1]["file"]
+        # ElevenLabs had it a little sooner, without the silence at its end.
+        assert eleven.of("hear")[-1]["file"] in j.whisper.recordings[-1]
         silence(j)
     j.events.until("notice", 0, 5, id="elevenlabs-hear")
     assert j.notices["elevenlabs-hear"]["text"] == f"Jarvis can't use what ElevenLabs sends back, so it {HERE} {NOT_AGAIN}"
@@ -246,15 +256,17 @@ def test_h15_answers(talker: Callable[..., Talker], eleven: FakeElevenLabs, text
     silence(j)
 
 
-def test_h15_a_card_that_needs_a_click(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:
+def test_h15_a_yes_for_a_script(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:
+    """The one card that used to need a hand at the PC"""
     j = talker().ready()
     eleven.hears("Yes.")
     mark = j.send('call run_powershell {"script": "Get-Date", "purpose": "x"}')
     at = j.events.until("card", mark, 10)
-    j.events.until("state", at, 20, state="approval", hint="Read the card, then click.")
-    j.hear(5, CALL, 12, j.speech(8), 20)
-    j.events.wait(lambda: CLICK in aloud(j), 20, CLICK)
-    assert decided(j, mark) == ""
+    j.events.until("state", at, 20, state="approval", hint="Say yes or no, or choose on the card.")
+    time.sleep(0.8)
+    j.hear(j.speech(8), 14)
+    j.events.until("card_close", mark, 15)
+    assert decided(j, mark) == "yes"
     silence(j)
 
 
@@ -275,4 +287,5 @@ def test_h16_a_cough(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> N
     j.hear(20, CALL, 12, j.speech(1), 90)
     at = j.events.until("state", 0, 10, state="listening")
     j.events.until("state", at, 15, state="idle")
-    assert eleven.of("hear") == [] and j.whisper.recordings == []
+    # It goes out while it is still being said, before anybody can know that it is no word. Nothing comes of it.
+    assert len(eleven.of("hear")) <= 1 and j.whisper.recordings == [] and j.calls == []

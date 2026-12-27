@@ -11,7 +11,7 @@ from jarvis.safety.levels import Level
 from jarvis.safety.urls import host_of, judge_url
 
 if TYPE_CHECKING:
-    from jarvis.brain.client import Reply
+    from jarvis.brain.mind import Reply
 
 MOST_SOURCES = 8
 MOST_RESULTS = 5

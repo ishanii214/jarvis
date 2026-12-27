@@ -55,6 +55,7 @@ class Paths:
     settings_file: Path
     memory_file: Path
     reminders_file: Path
+    plans_file: Path
     backups: Path
     logs: Path
     pack: Path
@@ -70,6 +71,11 @@ class Paths:
     videos: Path
     startup: Path
 
+    @property
+    def attached(self) -> Path:
+        """Copies of what the owner has attached to a message. It is emptied at every start, as all of `work`."""
+        return self.work / "attached"
+
 
 @dataclass(frozen=True)
 class Environment:
@@ -84,6 +90,11 @@ class Environment:
     audio_out: Path | None
     voice_url: str | None = None
 
+    @property
+    def is_trial(self) -> bool:
+        """Then it isn't the owner who gives the orders, and the windows of their programs have to be left alone."""
+        return self.dry_run or self.base_url != CLAUDE_URL
+
 
 class SwitchProblem(Exception):
     """A switch has a value that can't be used. The message is ready for the owner."""
@@ -93,7 +104,8 @@ class SwitchProblem(Exception):
 
 
 def read_environment(env: Mapping[str, str]) -> Environment:
-    program = Path(__file__).resolve().parent.parent
+    # A trial copy of the code uses the voice models and the libraries of the Jarvis it was made from.
+    program = _full_path(env, "JARVIS_PROGRAM_DIR") or Path(__file__).resolve().parent.parent
     root = _full_path(env, "JARVIS_DATA_DIR") or program
     if root.exists() and not root.is_dir():
         raise SwitchProblem("JARVIS_DATA_DIR", "it has to be a folder, and that is a file.")
@@ -161,6 +173,7 @@ def make_paths(program: Path, root: Path, dry_run: bool) -> Paths:
         settings_file=data / "settings.json",
         memory_file=data / "memory.json",
         reminders_file=data / "reminders.json",
+        plans_file=data / "plans.json",
         backups=data / "backups",
         logs=data / "logs",
         pack=data / "modules.pack",

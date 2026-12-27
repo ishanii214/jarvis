@@ -13,7 +13,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve
 
 import limits                                                                                                           # noqa: E402
 from devtools import HeadlessEdge                                                                                 # noqa: E402
-from page_tools import SCENES, SIZES, STATES, VOICE_SCENES, new_page, prepare, prepare_voice, send, settle, show, state     # noqa: E402
+from page_tools import A_VOWEL, SCENES, SIZES, STATES, VOICE_SCENES, hold, new_page, prepare, prepare_voice, send, settle, show, state     # noqa: E402
 
 
 def sheet(files: list[tuple[str, Path]], columns: int, scale: float, target: Path) -> None:
@@ -51,7 +51,8 @@ def main(folder: Path) -> None:
                 for level in ((0, 1, 10, 20) if name in ("listening", "speaking") else (0,)):
                     page = new_page(edge)
                     show(page, Path(temporary))
-                    send(page, state(name), {"type": "level", "value": level})
+                    send(page, state(name))
+                    hold(page, level, [round(tone * level / 20) for tone in A_VOWEL])
                     settle(page, 0.4)
                     file = folder / f"reactor-{name}-{level}.png"
                     page.screenshot(file)

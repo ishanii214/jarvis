@@ -66,7 +66,8 @@ def test_a10_settings_after_a_restart(jarvis: Callable[..., Jarvis]) -> None:
     j.ask("say hello")
     written = json.loads(j.paths.settings_file.read_text())
     assert written == {"model": "claude-opus-5-6", "effort": "medium", "wake_threshold": 0.3, "voice_speaker": 95, "mic_on": True, "voice_on": True,
-                       "voice_service": "auto", "voice_id": "", "voice_name": "", "voice_model": "eleven_flash_v2_5", "languages": "both"}
+                       "voice_service": "auto", "voice_id": "", "voice_name": "", "voice_model": "eleven_flash_v2_5", "language": "auto", "model_before": "", "model_is_new": False,
+                       "keep_talks": True, "morning_briefing": True, "warnings": True}
     assert (j.bodies[-1]["model"], j.bodies[-1]["output_config"]["effort"], j.speaker.voice_speaker, j.voices[0].parts["wake_threshold"]) == (
         "claude-opus-5-6", "medium", 95, 0.3)
     written |= {"model": "claude-opus-4-8", "effort": "low", "voice_speaker": 23, "wake_threshold": 0.7}
@@ -112,7 +113,7 @@ def test_a16_logs_of_a_busy_day(jarvis: Callable[..., Jarvis]) -> None:
     assert leaks(j.log, j.fake) == []
     assert not any(word in j.log for word in ("diary", "strawberries", "private", "example.com", "station.example", "knee", "dry run clipboard"))
     lines = [re.fullmatch(r"\S+ \S+ (\w+)(.*)", line) for line in j.log.splitlines()]
-    assert all(lines) and {m[1] for m in lines if m} <= {"start", "stop", "state", "request", "call", "tool", "card", "voice", "skill", "problem", "save", "error"}
+    assert all(lines) and {m[1] for m in lines if m} <= {"start", "stop", "ready", "state", "request", "call", "tool", "ordered", "card", "voice", "skill", "problem", "save", "error"}
     facts = [f"{m[1]}{m[2]}" for m in lines if m]
     for name, *parts in (("call", "end_turn"), ("call", "tool_use"), ("tool", "read_file", "done"), ("card", "read_clipboard", "yes", "click"),
                          ("card", "run_powershell", "yes", "click"), ("problem", "server", "500", "req_"), ("problem", "refused")):
@@ -137,7 +138,7 @@ def test_a17_what_importing_the_app_loads() -> None:
 # A13: --check
 # ---------------------------------------------------------------------------------------------------------------------
 
-ITEMS = ("Folder", "Settings", "Key", "ElevenLabs", "Voice", "Speech recognition", "Wake word", "Microphone", "Loudspeaker", "Window", "Apps")
+ITEMS = ("Folder", "Settings", "Key", "ElevenLabs", "Voice", "Speech recognition", "Wake word", "Microphone", "Loudspeaker", "Window", "Apps", "Other apps")
 
 
 def run_check(root: Path, fake: FakeClaude, **more: str | None) -> tuple[int, list[tuple[str, str, str]], str]:
@@ -235,36 +236,42 @@ def console(tmp_path: Path, fake: FakeClaude) -> Iterator[Callable[..., Console]
         assert faults(log) == []
 
 
+def many_files(folder: Path) -> str:
+    """So many at once that Jarvis asks even if the owner has named every one of them. Gives back the words that delete them."""
+    folder.mkdir(parents=True)
+    names = [f"a{n:02}.txt" for n in range(26)]
+    for name in names:
+        (folder / name).write_text("keep me")
+    return "call delete_files " + json.dumps({"paths": [f"{folder.name}\\{name}" for name in names]})
+
+
 def test_a14_a_conversation_through_a_pipe(tmp_path: Path, fake: FakeClaude) -> None:
     """All lines are there from the beginning, so Jarvis has to take each one only when it is ready for it."""
     root = tmp_path / "root"
-    (root / "home" / "Documents").mkdir(parents=True)
+    documents = root / "home" / "Documents"
+    lines = ["say Hello", many_files(documents), "no", "quit"]
     (root / ".env").write_text(f"ANTHROPIC_API_KEY={fake.key}\n")
-    file = root / "home" / "Documents" / "a.txt"
-    file.write_text("keep me")
-    lines = ["say Hello", 'call delete_files {"paths": ["Documents\\\\a.txt"]}', "no", "quit"]
     done = subprocess.run([str(PYTHON), "-m", "jarvis", "--text"], cwd=PROGRAM, env=switches(root, fake), input="\n".join(lines).encode() + b"\n",
                           capture_output=True, timeout=240)
     text = done.stdout.decode("utf-8").replace("\r\n", "\n")
     assert done.returncode == 0, f"{done.returncode & 0xFFFFFFFF:#x}\n{text}\n{done.stderr.decode('utf-8', 'replace')}"
     assert "Hello" in text and text.index("Hello") < text.index("Recycle Bin")
-    assert re.search(r"\nFrom: Documents\nItems:\n  \| a\.txt  7 \w+  \d+ [A-Z][a-z]+ \d{4}\n", text) and "Yes or no? " in text and text.count("You: ") >= 3, text
-    assert file.read_text() == "keep me" and not (root / "data" / "recycled").exists()
+    assert re.search(r"\nFrom: Documents\nItems:\n  \| a00\.txt  7 \w+  \d+ [A-Z][a-z]+ \d{4}\n", text) and "Yes or no? " in text and text.count("You: ") >= 3, text
+    assert [f.read_text() for f in documents.iterdir()] == ["keep me"] * 26 and not (root / "data" / "recycled").exists()
     assert "The owner said no." in text and "Traceback" not in text
 
 
 def test_a14_a_yes(console: Callable[..., Console], tmp_path: Path) -> None:
-    (tmp_path / "root" / "home" / "Documents").mkdir(parents=True)
-    file = tmp_path / "root" / "home" / "Documents" / "a.txt"
-    file.write_text("x")
+    documents = tmp_path / "root" / "home" / "Documents"
+    delete = many_files(documents)
     c = console()
     c.first_prompt()
-    c.write('call delete_files {"paths": ["Documents\\\\a.txt"]}')
+    c.write(delete)
     at = c.until("Yes or no? ")
     time.sleep(0.8)
     c.write("yes")
     c.until("You: ", after=at)
-    assert not file.exists() and (tmp_path / "root" / "data" / "recycled").exists()
+    assert list(documents.iterdir()) == [] and (tmp_path / "root" / "data" / "recycled").exists()
     c.write("exit")
     assert c.end() == 0
 

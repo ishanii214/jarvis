@@ -33,7 +33,7 @@ def test_a_new_key_keeps_the_voice(before: str, gone: tuple[str, ...], expected:
             raise ServiceProblem("voice_gone", use="speak")
         yield np.zeros(8, np.int16)
 
-    settings = SimpleNamespace(languages="both", voice_model="m", voice_service="auto", voice_id=before, voice_name="Before")
+    settings = SimpleNamespace(language="both", voice_model="m", voice_service="auto", voice_id=before, voice_name="Before")
     service = VoiceService(SimpleNamespace(voice_url="http://127.0.0.1:1"), settings, save=saved.update, emit=lambda event: None, on_change=lambda: None)
     service._asker = SimpleNamespace(link=SimpleNamespace(voices=lambda token: IN_THE_ACCOUNT), say=say)
     voice, sound = service.pick(CancelToken())

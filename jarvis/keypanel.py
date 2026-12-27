@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 from jarvis import log
-from jarvis.brain.client import CallFailed, ClaudeClient
+from jarvis.brain.mind import CallFailed, Mind, connect
 from jarvis.brain.problems import TEXTS, problem_from
 from jarvis.cancel import Cancelled, CancelToken
 from jarvis.key import KeyProblem, clean_key, read_env, restore_env, save_key
@@ -32,10 +32,11 @@ class KeyPanel:
     def __init__(
         self,
         env: Environment,
-        model: str,
+        model: Callable[[], str],
         emit: Callable[[Event], None],
         use: Callable[[str], None],
         after: Callable[[], None] = lambda: None,
+        connect: Callable[[str, str], Mind] = connect,
     ) -> None:
         self.is_open = False
         self._paths = env.paths
@@ -44,6 +45,7 @@ class KeyPanel:
         self._emit = emit
         self._use = use
         self._after = after
+        self._connect = connect
         self._token = CancelToken()
         self._lock = threading.Lock()
         self._is_checking = False
@@ -94,11 +96,12 @@ class KeyPanel:
     def _save_and_check(self, key: str) -> None:
         before = read_env(self._paths)
         save_key(self._paths, key)
-        client = ClaudeClient(key, self._base_url)
+        client = self._connect(key, self._base_url)
+        model = self._model()
         try:
-            client.check_model(self._model, self._token)
+            client.check_model(model, self._token)
         except CallFailed as failed:
-            found = problem_from(failed, first_call=True, model=self._model)
+            found = problem_from(failed, first_call=True, model=model)
             log.event("problem", code=found.code, where="key-check")
             if found.code == "bad_key":
                 restore_env(self._paths, before)

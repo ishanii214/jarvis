@@ -21,7 +21,8 @@ import time
 SW_SHOWNOACTIVATE = 4
 SW_SHOWMINNOACTIVE = 7
 WITHOUT = os.environ.get("TRIAL_WITHOUT", "").split(",")
-PROGRAM = os.path.dirname(sys.prefix).lower() + os.sep
+# Where the libraries are, and where the code is. A copy of Jarvis may use the libraries of another.
+FOLDERS = {os.path.dirname(folder).lower() + os.sep for folder in (sys.prefix, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}
 
 
 def stay_behind(winforms):
@@ -30,8 +31,10 @@ def stay_behind(winforms):
         TopMost = property(lambda self: False, lambda self, on: None)
 
         def Show(self):
-            how = SW_SHOWMINNOACTIVE if str(self.WindowState) == "Minimized" else SW_SHOWNOACTIVATE
-            ctypes.WinDLL("user32").ShowWindow(ctypes.c_void_p(self.Handle.ToInt64()), how)
+            # Windows has no call for a window that fills the screen without becoming active. Only a trial run on a desktop of its own shows one.
+            if str(self.WindowState) != "Maximized":
+                how = SW_SHOWMINNOACTIVE if str(self.WindowState) == "Minimized" else SW_SHOWNOACTIVATE
+                ctypes.WinDLL("user32").ShowWindow(ctypes.c_void_p(self.Handle.ToInt64()), how)
             super().Show()
 
     winforms.BrowserView.BrowserForm = Behind
@@ -68,8 +71,8 @@ def write_down(file):
     opened, threads = set(), []
 
     def watch(event, args):
-        if event == "open" and isinstance(args[0], str) and args[0].lower().startswith(PROGRAM):
-            opened.add(args[0].lower()[len(PROGRAM):])
+        if event == "open" and isinstance(args[0], str):
+            opened.update(args[0].lower()[len(folder):] for folder in FOLDERS if args[0].lower().startswith(folder))
         elif event == "import" and not threads and args[0] == "numpy":
             threads.append(os.environ.get("OPENBLAS_NUM_THREADS"))
 

@@ -85,9 +85,34 @@ class Pc(Protocol):
         """The main screen as a JPEG."""
         ...
 
+    def camera_picture(self, token: CancelToken) -> bytes:
+        """What the camera sees at this moment, as a JPEG."""
+        ...
+
     def clipboard_text(self) -> str | None: ...
 
+    def copy_text(self, text: str, html: str = "") -> None:
+        """Puts this text on the clipboard, in the place of whatever is there. html: the same with headings and tables,
+        for programs such as Word."""
+        ...
+
     def recycle(self, path: Path) -> None: ...
+
+    def bin_content(self) -> tuple[int, int]:
+        """How many things lie in the Recycle Bin, and how many bytes that is."""
+        ...
+
+    def empty_bin(self) -> None:
+        """For good, and without a question of its own."""
+        ...
+
+    def open_in_windows(self, address: str) -> None:
+        """Opens a part of Windows, such as ms-settings:network or shell:RecycleBinFolder."""
+        ...
+
+    def app_icon(self, app: AppEntry) -> bytes | None:
+        """The picture of an app as a PNG."""
+        ...
 
     def powershell(self, script: str, seconds: int, token: CancelToken) -> ChildResult: ...
 

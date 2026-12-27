@@ -588,7 +588,9 @@ def test_broken_request_is_refused(recorded: tuple[FakeClaude, Body, dict[str, s
         assert error["error"]["message"] == "Invalid `signature` in `thinking` block. The block is bound to a different conversation."
     else:
         assert error["error"]["message"] == fake.violations[-1]
-    assert fake.requests[-1]["status"] == status
+    # With max_tokens 0, Claude only reads ahead, and those requests are kept apart.
+    kept = fake.prepared if body.get("max_tokens") == 0 else fake.requests
+    assert kept[-1]["status"] == status
 
 
 @pytest.mark.parametrize("kept", ["thinking", "connector_text", "tool_use", "server_tool_use"])
@@ -818,7 +820,7 @@ def test_as_a_program(tmp_path: Path) -> None:
         with client.messages.stream(model="claude-opus-5-6", max_tokens=9, messages=[{"role": "user", "content": "say Hi"}]) as stream:
             assert stream.get_final_text() == "Hi"
         with pytest.raises(anthropic.BadRequestError):
-            client.messages.create(model="claude-opus-5-6", max_tokens=0, messages=[{"role": "user", "content": "say Hi"}])
+            client.messages.create(model="claude-opus-5-6", max_tokens=-1, messages=[{"role": "user", "content": "say Hi"}])
         connection = http.client.HTTPConnection(url.removeprefix("http://"), timeout=5)
         lists = []
         for name in ("requests", "violations"):

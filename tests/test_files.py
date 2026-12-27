@@ -14,7 +14,7 @@ from jarvis.safety.files import (PathRefused, judge_delete, judge_list, judge_mo
                                  resolve)
 from jarvis.safety.levels import Level, Ruling
 
-ALLOW, ASK, CLICK, BLOCK = Level.ALLOW, Level.ASK, Level.ASK_CLICK, Level.BLOCK
+ALLOW, ASK, BLOCK = Level.ALLOW, Level.ASK, Level.BLOCK
 
 SECRET = "Jarvis never touches passwords, keys or browser data."
 PROTECTED = "That folder belongs to Windows, to a program or to Jarvis itself."
@@ -25,6 +25,11 @@ CAN_RUN_WRITE = "This kind of file can be run as a program, or isn't one Jarvis 
 OUTSIDE_WRITE = "This is outside your own folders."
 REPLACES = "This replaces a file you already have."
 A_PAGE = "This is a web page or a part of one. A web page can run scripts in your browser."
+OTHER_FILES = "This web page can also run scripts from other files, which you don't see here."
+NOT_ITS_OWN = "Jarvis didn't make this web page. A web page can run scripts in your browser."
+PROFILE = "PowerShell runs what is in this folder by itself, whenever it starts."
+# What the owner's own words are enough for. Everything else is asked about every time.
+ORDERS = {OUTSIDE: "read", OUTSIDE_WRITE: "write", REPLACES: "write", CAN_RUN_WRITE: "write", A_PAGE: "write", OTHER_FILES: "write", NOT_ITS_OWN: "open"}
 
 JUDGES = {"list": judge_list, "read": judge_read, "open": judge_open, "write": judge_write, "delete": judge_delete}
 
@@ -65,6 +70,10 @@ def put(text: str, paths: Paths) -> str:
     return text.replace("C:\\Users\\Ann", str(paths.home)).replace("C:\\jarviss", str(paths.program))
 
 
+def asks(reason: str) -> Ruling:
+    return Ruling(ASK, reason, ORDERS.get(reason, ""))
+
+
 def judge(action: str, text: str, paths: Paths) -> Ruling:
     return JUDGES[action](resolve(put(text, paths), paths), paths)
 
@@ -89,14 +98,17 @@ EXAMPLES = [
     ("list", "C:\\Users\\Ann\\.ssh", BLOCK, SECRET),
     ("write", "Documents\\fresh.txt", ALLOW, ""),
     ("write", "Documents\\list.txt", ASK, REPLACES),
-    ("write", "Documents\\run2.bat", CLICK, CAN_RUN_WRITE),
-    ("write", "Documents\\RUN.PS1", CLICK, CAN_RUN_WRITE),
+    ("write", "Documents\\run2.bat", ASK, CAN_RUN_WRITE),
+    ("write", "Documents\\RUN.PS1", ASK, CAN_RUN_WRITE),
     ("write", "Documents\\page.html", ASK, A_PAGE),
     ("write", "Documents\\style.css", ASK, A_PAGE),
-    ("write", "Documents\\page.js", CLICK, CAN_RUN_WRITE),
-    ("write", "Documents\\page.svg", CLICK, CAN_RUN_WRITE),
-    ("write", "Documents\\list.txt.js", CLICK, CAN_RUN_WRITE),
-    ("write", "Documents\\list", CLICK, CAN_RUN_WRITE),
+    ("write", "Documents\\page.js", ASK, CAN_RUN_WRITE),
+    ("write", "Documents\\page.svg", ASK, CAN_RUN_WRITE),
+    ("write", "Documents\\list.txt.js", ASK, CAN_RUN_WRITE),
+    ("write", "Documents\\list", ASK, CAN_RUN_WRITE),
+    ("write", "D:\\work\\run.bat", ASK, CAN_RUN_WRITE),
+    ("write", "Documents\\WindowsPowerShell\\notes.txt", ASK, PROFILE),
+    ("write", "Documents\\PowerShell\\Modules\\x\\x.psm1", ASK, PROFILE),
     ("write", "C:\\Users\\Ann\\AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\hi.txt", BLOCK, PROTECTED),
     ("write", "C:\\Windows\\hi.txt", BLOCK, PROTECTED),
     ("write", "C:\\jarviss\\skills\\x\\skill.py", BLOCK, PROTECTED),
@@ -106,15 +118,15 @@ EXAMPLES = [
     ("write", "C:\\jarviss2\\hi.txt", ASK, OUTSIDE_WRITE),
     ("open", "Downloads\\song.mp3", ALLOW, ""),
     ("open", "Downloads", ALLOW, ""),
-    ("open", "Downloads\\setup.exe", CLICK, CAN_RUN_OPEN),
-    ("open", "Downloads\\invoice.pdf.exe", CLICK, CAN_RUN_OPEN),
-    ("open", "Downloads\\sheet.xlsm", CLICK, CAN_RUN_OPEN),
-    ("open", "Downloads\\link.lnk", CLICK, CAN_RUN_OPEN),
-    ("open", "Downloads\\thing", CLICK, CAN_RUN_OPEN),
-    ("open", "Downloads\\page.html", CLICK, CAN_RUN_OPEN),
-    ("open", "Documents\\style.css", CLICK, CAN_RUN_OPEN),
+    ("open", "Downloads\\setup.exe", ASK, CAN_RUN_OPEN),
+    ("open", "Downloads\\invoice.pdf.exe", ASK, CAN_RUN_OPEN),
+    ("open", "Downloads\\sheet.xlsm", ASK, CAN_RUN_OPEN),
+    ("open", "Downloads\\link.lnk", ASK, CAN_RUN_OPEN),
+    ("open", "Downloads\\thing", ASK, CAN_RUN_OPEN),
+    ("open", "Downloads\\page.html", ASK, NOT_ITS_OWN),
+    ("open", "Documents\\style.css", ASK, CAN_RUN_OPEN),
     ("delete", "Documents\\old.txt", ASK, None),
-    ("delete", "Documents\\old", CLICK, None),
+    ("delete", "Documents\\old", ASK, None),
     ("delete", "Documents", BLOCK, None),
     ("delete", "C:\\Users\\Ann", BLOCK, None),
     ("delete", "C:\\Users\\Ann\\AppData", BLOCK, None),
@@ -126,24 +138,30 @@ EXAMPLES = [
 def test_c02_examples(paths: Paths, action: str, text: str, level: Level, reason: str | None) -> None:
     ruling = judge(action, text, paths)
     assert ruling.level == level
-    assert reason is None or ruling.reason == reason
+    if reason is None:
+        # Deleting a file can be ordered. For a folder the owner has to be asked, unless they have named it.
+        assert ruling.order == ("delete" if text.endswith("old.txt") else "")
+    else:
+        assert ruling == Ruling(level, reason, ORDERS.get(reason, ""))
 
 
-@pytest.mark.parametrize("old, new, level", [
-    ("Documents\\a.txt", "Documents\\b.txt", ASK), ("Documents\\a.txt", "Documents\\a.bat", CLICK),
+# The order that is enough for it, or "" where the owner is asked every time.
+@pytest.mark.parametrize("old, new, order", [
+    ("Documents\\a.txt", "Documents\\b.txt", "move"), ("Documents\\a.txt", "Documents\\a.bat", ""),
     # the same rule, looked at from other sides
-    ("Documents\\a.txt", "Documents\\a.md", ASK), ("Documents\\a.txt", "Documents\\a.TXT", ASK), ("Documents\\a.txt", "Documents\\a", CLICK),
-    ("Documents\\a.txt", "Documents\\a.txt.exe", CLICK), ("Documents\\run.bat", "Documents\\walk.bat", ASK),
-    ("Documents\\run.bat", "Documents\\run.txt", ASK), ("Documents\\run.bat", "Documents\\run.cmd", CLICK),
-    ("Documents\\noending", "Documents\\other", ASK), ("Documents\\noending", "Documents\\other.vbs", CLICK),
+    ("Documents\\a.txt", "Documents\\a.md", "move"), ("Documents\\a.txt", "Documents\\a.TXT", "move"), ("Documents\\a.txt", "Documents\\a", ""),
+    ("Documents\\a.txt", "Documents\\a.txt.exe", ""), ("Documents\\run.bat", "Documents\\walk.bat", "move"),
+    ("Documents\\run.bat", "Documents\\run.txt", "move"), ("Documents\\run.bat", "Documents\\run.cmd", ""),
+    ("Documents\\noending", "Documents\\other", "move"), ("Documents\\noending", "Documents\\other.vbs", ""),
     # a text that nobody was asked about must not become a web page by its name
-    ("Documents\\a.txt", "Documents\\a.html", CLICK), ("Documents\\a.txt", "Downloads\\a.HTM", CLICK), ("Documents\\page.html", "Documents\\page.htm", CLICK),
-    ("Documents\\page.html", "Documents\\other.html", ASK), ("Documents\\page.html", "Documents\\page.txt", ASK),
+    ("Documents\\a.txt", "Documents\\a.html", ""), ("Documents\\a.txt", "Downloads\\a.HTM", ""), ("Documents\\page.html", "Documents\\page.htm", ""),
+    ("Documents\\page.html", "Documents\\other.html", "move"), ("Documents\\page.html", "Documents\\page.txt", "move"),
     # moves
-    ("Documents\\a.txt", "Downloads\\a.txt", ASK), ("Documents\\a.txt", "D:\\work\\a.txt", ASK), ("Documents\\old", "Downloads\\old", ASK),
+    ("Documents\\a.txt", "Downloads\\a.txt", "move"), ("Documents\\a.txt", "D:\\work\\a.txt", "move"), ("Documents\\old", "Downloads\\old", "move"),
 ])
-def test_c02_rename_and_move(paths: Paths, old: str, new: str, level: Level) -> None:
-    assert judge_move(resolve(old, paths), resolve(new, paths), paths).level == level
+def test_c02_rename_and_move(paths: Paths, old: str, new: str, order: str) -> None:
+    ruling = judge_move(resolve(old, paths), resolve(new, paths), paths)
+    assert (ruling.level, ruling.order) == (ASK, order)
 
 
 def test_c02_junction_to_the_program_folder(own: Paths) -> None:
@@ -291,8 +309,8 @@ def test_junction_out_of_home_is_not_home(own: Paths, tmp_path: Path) -> None:
     target = resolve("Documents\\way out\\x.txt", own)
     assert target.path == outside.resolve() / "x.txt"
     assert not target.at_home
-    assert judge_read(target, own) == Ruling(ASK, OUTSIDE)
-    assert judge("write", "Documents\\way out\\new.txt", own) == Ruling(ASK, OUTSIDE_WRITE)
+    assert judge_read(target, own) == asks(OUTSIDE)
+    assert judge("write", "Documents\\way out\\new.txt", own) == asks(OUTSIDE_WRITE)
 
 
 @pytest.mark.parametrize("found", ["\\\\server\\share\\x.txt", "\\\\?\\UNC\\server\\share\\x.txt", "\\\\?\\Volume{0}\\x.txt"])
@@ -375,7 +393,7 @@ def test_c02_names_that_only_look_similar_are_not_secret(paths: Paths, text: str
 @pytest.mark.parametrize("name", ["passwords.txt", "PASSWD.csv", "my passcode.txt", "Credentials 2.docx", "Recovery Key.txt", "recovery_code.pdf",
                                   "Seed-Phrase.txt", "p.a.s.s.w.o.r.d.txt", "Wifi-Password.png"])
 def test_c02_names_that_suggest_passwords(paths: Paths, name: str) -> None:
-    assert judge("read", f"Documents\\{name}", paths) == Ruling(ASK, PASSWORDS)
+    assert judge("read", f"Documents\\{name}", paths) == asks(PASSWORDS)
     assert judge("list", f"Documents\\{name}", paths).level == ALLOW
 
 
@@ -421,24 +439,24 @@ def test_c02_folders_that_are_never_moved_or_deleted(own: Paths, text: str) -> N
     assert judge_move(target, resolve("Documents\\moved", own), own).level == BLOCK
 
 
-PLAIN = ".txt .md .csv .tsv .log .json .yaml .yml .toml .xml .srt .vtt .tex .rst".split()
+PLAIN = ".txt .md .csv .tsv .log .json .yaml .yml .toml .srt .vtt .tex .rst".split()
 SAFE = (".txt .md .csv .tsv .log .rtf .pdf .docx .xlsx .pptx .odt .ods .odp .epub .png .jpg .jpeg .gif .bmp .webp .tif .tiff .heic .mp3 .wav "
-        ".flac .m4a .aac .ogg .opus .wma .mp4 .mkv .mov .avi .webm .wmv .m4v").split()
+        ".flac .m4a .aac .ogg .opus .wma .mp4 .mkv .mov .avi .webm .wmv .m4v .zip").split()
 RUNS = (".exe .bat .cmd .ps1 .psm1 .vbs .vbe .js .jse .wsf .wsh .msi .msp .scr .com .pif .hta .cpl .jar .py .pyw .reg .lnk .url .scf .inf .chm "
         ".svg .docm .xlsm .xlam .pptm .dotm .iso .img .vhd .appref-ms .application .gadget .msc .library-ms .settingcontent-ms "
-        ".search-ms .diagcab .appinstaller .msix .rdp .theme .website .mht .xhtml .zip "
-        ".mhtml .xht .shtml .svgz .mjs .xsl .html5").split()
+        ".search-ms .diagcab .appinstaller .msix .rdp .theme .website .mht .xhtml "
+        ".mhtml .xht .shtml .svgz .mjs .xsl .html5 .xml").split()
 
 
 @pytest.mark.parametrize("ending", PLAIN)
 def test_c02_every_plain_text_type(own: Paths, ending: str) -> None:
     for name in (f"new{ending}", f"new{ending.upper()}"):
         assert judge("write", f"Documents\\{name}", own) == Ruling(ALLOW)
-        assert judge("write", f"D:\\{name}", own) == Ruling(ASK, OUTSIDE_WRITE)
+        assert judge("write", f"D:\\{name}", own) == asks(OUTSIDE_WRITE)
     for folder in (own.documents, own.program.parent):
         (folder / f"old{ending}").write_text("x")
         assert judge("write", str(folder / f"old{ending}"), own).level == ASK
-    assert judge("write", f"Documents\\old{ending}", own) == Ruling(ASK, REPLACES)
+    assert judge("write", f"Documents\\old{ending}", own) == asks(REPLACES)
 
 
 @pytest.mark.parametrize("flags", [{"adds": True}, {"is_own": True}, {"adds": True, "is_own": True}], ids=["adding", "its own", "both"])
@@ -452,11 +470,11 @@ def test_c02_adding_to_a_file_and_replacing_its_own(own: Paths, flags: dict[str,
         for folder in (own.documents, beside):
             (folder / f"old{ending}").write_text("x")
         assert level(f"Documents\\old{ending}") == Ruling(ALLOW)
-        assert level(str(beside / f"old{ending}")) == Ruling(ASK, OUTSIDE_WRITE)
+        assert level(str(beside / f"old{ending}")) == asks(OUTSIDE_WRITE)
     for ending in (*RUNS, ".docx", ".jpg", ""):
         for folder in (own.documents, beside):
             (folder / f"can{ending}").write_text("x")
-            assert level(str(folder / f"can{ending}")) == Ruling(CLICK, CAN_RUN_WRITE), ending
+            assert level(str(folder / f"can{ending}")) == asks(CAN_RUN_WRITE), ending
     (own.documents / "backup.env").write_text("x")
     for text in ("C:\\jarviss\\.env", "Documents\\backup.env", ".ssh\\id_rsa_of_the_owner", "C:\\jarviss\\data\\memory.json", "C:\\Windows\\win.ini",
                  "AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\hi.txt"):
@@ -468,18 +486,19 @@ def test_c02_every_safe_type(paths: Paths, ending: str) -> None:
     for name in (f"Documents\\x{ending}", f"D:\\x{ending.upper()}"):
         assert judge("open", name, paths) == Ruling(ALLOW)
     if ending not in PLAIN:
-        assert judge("write", f"Documents\\x{ending}", paths) == Ruling(CLICK, CAN_RUN_WRITE)
+        assert judge("write", f"Documents\\x{ending}", paths) == asks(CAN_RUN_WRITE)
 
 
 @pytest.mark.parametrize("ending", RUNS)
 def test_c02_types_that_can_run(own: Paths, ending: str) -> None:
     assert ending not in SAFE + PLAIN
     for name in (f"Documents\\x{ending}", f"D:\\x{ending.upper()}", f"Documents\\report.pdf{ending}"):
-        assert judge("open", name, own) == Ruling(CLICK, CAN_RUN_OPEN)
-        assert judge("write", name, own) == Ruling(CLICK, CAN_RUN_WRITE)
+        assert judge("open", name, own) == asks(CAN_RUN_OPEN)
+        assert judge("write", name, own) == asks(CAN_RUN_WRITE)
         (own.documents / f"x{ending}").write_text("x")
-        assert judge("write", f"Documents\\x{ending}", own) == Ruling(CLICK, CAN_RUN_WRITE)
-        assert judge_move(resolve("Documents\\a.txt", own), resolve(name, own), own).level == CLICK
+        assert judge("write", f"Documents\\x{ending}", own) == asks(CAN_RUN_WRITE)
+        renamed = judge_move(resolve("Documents\\a.txt", own), resolve(name, own), own)
+        assert (renamed.level, renamed.order) == (ASK, "")
 
 
 # Web pages: whatever goes into one needs a yes, and with that yes it may be opened.
@@ -496,8 +515,8 @@ def test_c02_writing_web_pages(own: Paths, ending: str, flags: dict[str, bool]) 
     beside = own.program.parent
     for name in (f"x{ending}", f"NEW{ending.upper()}", f"list.txt{ending}", f"run.bat{ending}"):
         for _ in ("not there yet", "there already"):
-            assert write(f"Documents\\{name}") == Ruling(ASK, A_PAGE)
-            assert write(str(beside / name)) == Ruling(ASK, OUTSIDE_WRITE)
+            assert write(f"Documents\\{name}") == asks(A_PAGE)
+            assert write(str(beside / name)) == asks(OUTSIDE_WRITE)
             for folder in (own.documents, beside):
                 (folder / name).write_text("x")
     for folder in ("C:\\Windows", "C:\\jarviss\\ui", "C:\\jarviss\\data", "C:\\Users\\Ann\\.ssh",
@@ -505,19 +524,28 @@ def test_c02_writing_web_pages(own: Paths, ending: str, flags: dict[str, bool]) 
         assert write(f"{folder}\\x{ending}").level == BLOCK, folder
 
 
+@pytest.mark.parametrize("ending", PAGES)
+def test_c02_changing_a_web_page_that_runs_other_files(own: Paths, ending: str) -> None:
+    """The card can't show what is in them, so it says so. A block stays one."""
+    for flags in ({}, {"adds": True}, {"is_own": True}, {"adds": True, "is_own": True}):
+        for text, ruling in ((f"Documents\\x{ending}", asks(OTHER_FILES)), (f"D:\\x{ending}", asks(OTHER_FILES)),
+                             (f"C:\\Windows\\x{ending}", Ruling(BLOCK, PROTECTED)), (f"C:\\jarviss\\data\\x{ending}", Ruling(BLOCK, PROTECTED))):
+            assert judge_write(resolve(put(text, own), own), own, is_loose=True, **flags) == ruling, text
+
+
 def test_c02_opening_web_pages(own: Paths) -> None:
-    """Only a page of Jarvis's own opens without a click. Nothing else becomes safe by being its own, and no secret place opens."""
+    """Only a page of Jarvis's own opens without a question. Nothing else becomes safe by being its own, and no secret place opens."""
     def both(text: str) -> tuple[Ruling, Ruling]:
         target = resolve(put(text, own), own)
         return judge_open(target, own), judge_open(target, own, is_own=True)
 
     for ending in PAGES:
         for name in (f"Documents\\x{ending}", f"D:\\X{ending.upper()}", f"Downloads\\report.pdf{ending}"):
-            assert both(name) == (Ruling(CLICK, CAN_RUN_OPEN), Ruling(ALLOW)), name
+            assert both(name) == (asks(NOT_ITS_OWN), Ruling(ALLOW)), name
         for name in (f"C:\\Users\\Ann\\.ssh\\x{ending}", f"C:\\jarviss\\data\\webview\\x{ending}"):
             assert both(name) == (Ruling(BLOCK, SECRET), Ruling(BLOCK, SECRET)), name
     for ending in (*PARTS_OF_PAGES, *RUNS, ""):
-        assert both(f"Documents\\x{ending}") == (Ruling(CLICK, CAN_RUN_OPEN), Ruling(CLICK, CAN_RUN_OPEN)), ending
+        assert both(f"Documents\\x{ending}") == (asks(CAN_RUN_OPEN), asks(CAN_RUN_OPEN)), ending
 
 
 def test_c02_opening_folders(own: Paths) -> None:

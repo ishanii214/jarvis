@@ -20,10 +20,15 @@ import psutil
 import pytest
 
 from jarvis.paths import Paths
+from limits import PATIENCE
 
 PROGRAM = Path(__file__).resolve().parents[1]
 SPEC = (PROGRAM / "docs" / "SPEC.md").read_text(encoding="utf-8")
 HINDI = (PROGRAM / "docs" / "FEATURE-2-HINDI.md").read_text(encoding="utf-8")       # its sections 3, 5 and 6 count for the first version
+APPS = (PROGRAM / "docs" / "FEATURE-3-APPS.md").read_text(encoding="utf-8")
+WEB = (PROGRAM / "docs" / "FEATURE-WEB.md").read_text(encoding="utf-8")
+SITES = (PROGRAM / "docs" / "FEATURE-SITES.md").read_text(encoding="utf-8")
+DRAWING = (PROGRAM / "docs" / "FEATURE-11-DRAWING.md").read_text(encoding="utf-8")
 FOLDERS = ("desktop", "documents", "downloads", "pictures", "music", "videos")
 
 
@@ -35,10 +40,8 @@ def system_text() -> str:
 
 
 def compaction_text() -> str:
-    """The block of 4.2 with the line about the language (FEATURE-2, section 6)."""
-    before, preferences, after = exact("COMPACTION_INSTRUCTIONS").partition("- preferences the owner stated")
-    assert after
-    return f"{before}- the language and the letters in which the owner writes;\n{preferences}{after}"
+    """The block of 4.2. It has the line about the language (FEATURE-2, section 6)."""
+    return exact("COMPACTION_INSTRUCTIONS")
 
 
 def exact(name: str, document: str = SPEC) -> str:
@@ -58,13 +61,26 @@ def squeeze(text: str) -> str:
 
 
 def spec_tools() -> dict[str, ast.FunctionDef]:
-    """The functions of the TOOLS block, in its order."""
-    return {n.name: n for n in ast.parse(exact("TOOLS")).body if isinstance(n, ast.FunctionDef)}
+    """The functions of the TOOLS block, in its order, with use_app of FEATURE-3 and those of FEATURE-WEB behind open_file and delete_files, those for drawing behind make_document, and those for websites behind delete_conversations."""
+    found = {}
+    for node in ast.parse(exact("TOOLS")).body:
+        if isinstance(node, ast.FunctionDef):
+            found[node.name] = node
+            if node.name == "open_file":
+                [found["use_app"]] = ast.parse(exact("USE_APP", APPS)).body
+            for place, block in (("open_file", "WEB_TOOLS"), ("delete_files", "MEDIA_TOOLS")):
+                if node.name == place:
+                    found |= {each.name: each for each in ast.parse(exact(block, WEB)).body if isinstance(each, ast.FunctionDef)}
+            for place, block, document in (("make_document", "DRAW_TOOLS", DRAWING), ("delete_conversations", "SITE_TOOLS", SITES)):
+                if node.name == place:
+                    found |= {each.name: each for each in ast.parse(exact(block, document)).body}
+    return found
 
 
 def spec_types() -> dict[str, dict[str, str]]:
     """The kinds of entries that some tools take in a list: name to its fields and their types."""
-    return {n.name: {f.target.id: ast.unparse(f.annotation) for f in n.body} for n in ast.parse(exact("TOOLS")).body if isinstance(n, ast.ClassDef)}
+    kinds = [n for n in [*ast.parse(exact("TOOLS")).body, *ast.parse(exact("MEDIA_TOOLS", WEB)).body] if isinstance(n, ast.ClassDef)]
+    return {n.name: {f.target.id: ast.unparse(f.annotation) for f in n.body} for n in kinds}
 
 
 def make_paths(base: Path, *, program: Path | None = None, root: Path | None = None, home: Path | None = None, **folders: Path) -> Paths:
@@ -79,7 +95,7 @@ def make_paths(base: Path, *, program: Path | None = None, root: Path | None = N
         folder.mkdir(parents=True, exist_ok=True)
     return Paths(program=program, models=program / "models", python=PROGRAM / ".venv" / "Scripts" / "python.exe", root=root,
                  env_file=root / ".env", skills=root / "skills", data=data, settings_file=data / "settings.json",
-                 memory_file=data / "memory.json", reminders_file=data / "reminders.json", backups=data / "backups",
+                 memory_file=data / "memory.json", reminders_file=data / "reminders.json", plans_file=data / "plans.json", backups=data / "backups",
                  logs=data / "logs", pack=data / "modules.pack", webview=data / "webview", work=data / "work", dry_run_log=data / "dry_run.jsonl",
                  home=home, startup=home / "AppData" / "Roaming" / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup", **known)
 
@@ -104,7 +120,7 @@ def short_path(path: Path) -> str | None:
 
 def wait_until(true: Callable[[], Any], seconds: float = 10.0, what: str = "it") -> Any:
     """For things that send no event, such as a process that ends. Looks every 10 ms and gives back what it saw."""
-    until = time.monotonic() + seconds
+    until = time.monotonic() + seconds * PATIENCE
     while True:
         value = true()
         if value:
@@ -229,15 +245,15 @@ class InThread:
         return self._value
 
 
-def constant(name: str) -> Any:
-    """The value of a constant that the spec names without naming its module."""
+def constant(name: str, package: str = "jarvis") -> Any:
+    """The value of a constant that the spec names without naming its module. package: where to look, for a name that isn't the only one of its kind."""
     import importlib
     import pkgutil
 
     import jarvis
     broken = []
     for module in pkgutil.walk_packages(jarvis.__path__, "jarvis."):
-        if module.name.rsplit(".", 1)[-1] in ("__main__", "host"):
+        if module.name.rsplit(".", 1)[-1] in ("__main__", "host") or not f"{module.name}.".startswith(f"{package}."):
             continue
         try:
             found = vars(importlib.import_module(module.name)).get(name)

@@ -14,7 +14,7 @@ from jarvis.cancel import CancelToken
 from jarvis.safety.approvals import Approvals, Block, Card, visible
 from jarvis.safety.levels import Level
 
-ASK, CLICK = Level.ASK, Level.ASK_CLICK
+ASK = Level.ASK
 
 
 def make_card(level: Level = ASK, remember: str = "", minutes: int = 2) -> Card:
@@ -50,14 +50,12 @@ class Desk:
 # ---------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("level, remember, choice, by, result", [
-    (ASK, "", "yes", "click", "yes"), (CLICK, "", "yes", "click", "yes"),
-    (ASK, "", "yes", "typed", "yes"), (CLICK, "", "yes", "typed", "yes"),
-    (ASK, "", "yes", "voice", "yes"), (CLICK, "", "yes", "voice", None),
+    # nobody has to click: a word is enough, spoken or typed
+    (ASK, "", "yes", "click", "yes"), (ASK, "", "yes", "typed", "yes"), (ASK, "", "yes", "voice", "yes"),
     (ASK, "session", "session", "click", "session"), (ASK, "always", "always", "click", "always"),
     (ASK, "session", "session", "typed", None), (ASK, "session", "session", "voice", None),
     (ASK, "always", "always", "typed", None), (ASK, "always", "always", "voice", None),
-    (CLICK, "", "session", "click", None), (CLICK, "", "always", "click", None),
-    *[(level, "", "no", by, "no") for level in (ASK, CLICK) for by in ("click", "typed", "voice")],
+    *[(ASK, "", "no", by, "no") for by in ("click", "typed", "voice")],
     # a card that offers a second button can still be answered with the first one
     (ASK, "session", "yes", "voice", "yes"), (ASK, "always", "yes", "typed", "yes"),
     # a choice that this card doesn't offer
@@ -80,10 +78,9 @@ def test_c05_answers(level: Level, remember: str, choice: str, by: str, result: 
     assert desk.approvals.open_card is None
 
 
-@pytest.mark.parametrize("level", [ASK, CLICK])
-def test_c05_no_answer_counts_as_no(level: Level) -> None:
+def test_c05_no_answer_counts_as_no() -> None:
     desk = Desk(seconds=0.3, settle=0)
-    card = make_card(level)
+    card = make_card()
     started = time.monotonic()
     asked = desk.open(card)
     assert asked.result() == "timeout"
@@ -92,10 +89,9 @@ def test_c05_no_answer_counts_as_no(level: Level) -> None:
     assert desk.answer(card, "yes") is False
 
 
-@pytest.mark.parametrize("level", [ASK, CLICK])
-def test_c05_stop_closes_the_card(level: Level) -> None:
+def test_c05_stop_closes_the_card() -> None:
     desk = Desk()
-    card = make_card(level)
+    card = make_card()
     asked = desk.open(card)
     desk.token.cancel()
     assert asked.result(1) == "stopped"
@@ -135,7 +131,7 @@ def test_c06_an_old_id_and_a_second_answer() -> None:
 
 
 @pytest.mark.parametrize("level, remember, choice, by", [
-    (ASK, "", "yes", "click"), (ASK, "", "yes", "typed"), (ASK, "", "yes", "voice"), (CLICK, "", "yes", "click"), (CLICK, "", "yes", "typed"),
+    (ASK, "", "yes", "click"), (ASK, "", "yes", "typed"), (ASK, "", "yes", "voice"),
     (ASK, "session", "session", "click"), (ASK, "always", "always", "click"),
 ])
 def test_c06_a_yes_that_comes_too_soon(level: Level, remember: str, choice: str, by: str) -> None:
@@ -158,7 +154,7 @@ def test_c06_a_yes_that_comes_too_soon(level: Level, remember: str, choice: str,
 @pytest.mark.parametrize("by", ["click", "typed", "voice"])
 def test_c06_a_no_counts_at_once(by: str) -> None:
     desk = Desk()
-    card = make_card(CLICK)
+    card = make_card()
     asked = desk.open(card)
     assert desk.answer(card, "no", by) is True
     assert asked.result() == "no"
@@ -189,7 +185,7 @@ def test_c06_the_first_of_many_answers_wins() -> None:
 
 def test_c06_only_one_card_at_a_time() -> None:
     desk = Desk(settle=0)
-    first, second = make_card(), make_card(CLICK)
+    first, second = make_card(), make_card()
     one = desk.open(first)
     two = InThread(lambda: desk.approvals.ask(second, desk.token))
     with pytest.raises(queue.Empty):
@@ -230,7 +226,7 @@ def test_c15_session_answers_are_kept_per_key() -> None:
 # ---------------------------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("level, remember, label, minutes", [
-    (ASK, "session", "Yes, until Jarvis closes", 2), (ASK, "always", "Always allow this skill", 2), (CLICK, "", "", 10)])
+    (ASK, "session", "Yes, until Jarvis closes", 2), (ASK, "always", "Always allow this skill", 2), (ASK, "", "", 10)])
 def test_c08_the_events_of_a_card(level: Level, remember: str, label: str, minutes: int) -> None:
     desk = Desk(settle=0)
     card = make_card(level, remember, minutes)
@@ -239,7 +235,7 @@ def test_c08_the_events_of_a_card(level: Level, remember: str, label: str, minut
     asked.result()
     opened = next(e for e in desk.events if e["type"] == "card")
     assert opened == {
-        "type": "card", "id": card.id, "title": card.title, "click_only": level == CLICK,
+        "type": "card", "id": card.id, "title": card.title,
         "rows": [["What happens", "The copied text is sent to Anthropic."]],
         "blocks": [{"label": "Script", "kind": "code", "text": "Get-Date"}],
         "yes": "Yes, read it", "remember_label": label, "seconds": minutes * 60} | {"rows": opened["rows"]}

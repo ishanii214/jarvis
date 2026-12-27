@@ -6,13 +6,14 @@ import codecs
 import ctypes
 import io
 import os
+import queue
 import secrets
 import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
 from typing import IO, TYPE_CHECKING
@@ -66,6 +67,8 @@ KILL_ON_JOB_CLOSE = 0x2000
 def child_environment(paths: Paths, dry_run: bool) -> dict[str, str]:
     environment = {name: os.environ[name] for name in INHERITED if name in os.environ}
     environment["PYTHONUTF8"] = "1"
+    # Otherwise NumPy's library reserves 235 MB for its threads, and a nearly full PC hasn't got that to give.
+    environment["OPENBLAS_NUM_THREADS"] = "1"
     if dry_run:
         home = paths.home
         environment |= {
@@ -97,6 +100,8 @@ def run_child(
     token: CancelToken,
     leaves_nothing: bool = False,
     memory: int = MOST_MEMORY,
+    hear: Callable[[str], None] | None = None,
+    gives_way: bool = False,
 ) -> ChildResult:
     """Runs a program without a window and without input, and returns what it wrote.
 
@@ -106,13 +111,15 @@ def run_child(
 
     memory is what the program and all that it has started get together. Without it, a script with a list that never
     ends would take the whole PC down. With it, the script gets an error.
+
+    hear is told what the program writes, as soon as it does. gives_way: everything else on the PC goes first.
     """
     token.check()
     started = time.monotonic()
-    job = _Job(memory)
+    job = Job(memory)
     try:
-        process = _start(args, folder, environment, job)
-        readers = [_Reader(process.stdout), _Reader(process.stderr)]
+        process = _start(args, folder, environment, job, gives_way=gives_way)
+        readers = [_Reader(process.stdout, hear), _Reader(process.stderr)]
         unregister = token.on_cancel(job.terminate)
         try:
             process.wait(timeout=seconds)
@@ -135,16 +142,78 @@ def run_child(
     return ChildResult(None if timed_out else process.returncode, out, err, timed_out, ended - started)
 
 
-def _start(args: list[str], folder: Path, environment: dict[str, str], job: _Job) -> subprocess.Popen[bytes]:
+class Companion:
+    """A child that stays. It gets lines and answers with lines until it is ended, and then all it has started ends."""
+
+    def __init__(self, args: list[str], folder: Path, environment: dict[str, str]) -> None:
+        self._job = Job(MOST_MEMORY)
+        try:
+            self._process = _start(args, folder, environment, self._job, stdin=subprocess.PIPE)
+        except BaseException:
+            self._job.close()
+            raise
+        self._errors = _Reader(self._process.stderr)
+        self._lines: queue.SimpleQueue[str | None] = queue.SimpleQueue()
+        threading.Thread(target=self._read, name="helper-out", daemon=True).start()
+
+    def say(self, line: str) -> None:
+        """Raises EOFError when it has ended."""
+        try:
+            self._process.stdin.write(f"{line}\n".encode())
+            self._process.stdin.flush()
+        except (OSError, ValueError) as error:
+            raise EOFError from error
+
+    def hear(self, seconds: float) -> str | None:
+        """The next line, or None if none comes in this time. Raises EOFError when it has ended."""
+        try:
+            line = self._lines.get(timeout=seconds)
+        except queue.Empty:
+            return None
+        if line is None:
+            # For whoever asks again.
+            self._lines.put(None)
+            raise EOFError
+        return line
+
+    def last_words(self) -> str:
+        """What it has written about errors."""
+        return self._errors.text(time.monotonic() + OUTPUT_SECONDS)
+
+    def end(self) -> None:
+        """At once, whatever it is doing. Can be called from any thread, and more than once."""
+        self._job.terminate()
+        self._job.close()
+        with suppress(subprocess.TimeoutExpired):
+            self._process.wait(OUTPUT_SECONDS)
+        with suppress(OSError):
+            self._process.stdin.close()
+
+    def _read(self) -> None:
+        with self._process.stdout as lines:
+            for line in lines:
+                self._lines.put(line.decode("utf-8", "replace"))
+        self._lines.put(None)
+
+
+def _start(
+    args: list[str],
+    folder: Path,
+    environment: dict[str, str],
+    job: Job,
+    stdin: int = subprocess.DEVNULL,
+    gives_way: bool = False,
+) -> subprocess.Popen[bytes]:
+    priority = subprocess.BELOW_NORMAL_PRIORITY_CLASS if gives_way else 0
     try:
         process = subprocess.Popen(
             args,
             cwd=folder,
             env=environment,
-            stdin=subprocess.DEVNULL,
+            stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            creationflags=subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED,
+            creationflags=subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED | priority,
         )
     except OSError as error:
         raise PcProblem(f"Windows couldn't start {Path(args[0]).name}.") from error
@@ -160,8 +229,9 @@ def _start(args: list[str], folder: Path, environment: dict[str, str], job: _Job
 class _Reader:
     """Reads one stream to its end in a thread. Of a long output it keeps the beginning and the end."""
 
-    def __init__(self, stream: IO[bytes]) -> None:
+    def __init__(self, stream: IO[bytes], hear: Callable[[str], None] | None = None) -> None:
         self._stream = stream
+        self._hear = hear
         self._lock = threading.Lock()
         self._first = self._last = ""
         self._length = 0
@@ -181,7 +251,10 @@ class _Reader:
         decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
         with self._stream:
             while data := self._stream.read1(READ_SIZE):  # type: ignore[attr-defined]
-                self._keep(decoder.decode(data))
+                text = decoder.decode(data)
+                self._keep(text)
+                if self._hear:
+                    self._hear(text)
         self._keep(decoder.decode(b"", final=True))
 
     def _keep(self, text: str) -> None:
@@ -228,7 +301,7 @@ def _kernel() -> ctypes.WinDLL:
     return kernel
 
 
-class _Job:
+class Job:
     """A Windows job object. Everything in it ends together, also when Jarvis itself ends."""
 
     def __init__(self, memory: int) -> None:

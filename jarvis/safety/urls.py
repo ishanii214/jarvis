@@ -23,13 +23,13 @@ NOT_NORMAL = Ruling(Level.BLOCK, "That isn't a normal web address.")
 NOT_WEB = Ruling(Level.BLOCK, "Only http and https addresses can be opened.")
 HIDDEN_SITE = Ruling(Level.BLOCK, "The address hides its real site behind a user name.")
 ODD_LETTERS = Ruling(Level.ASK, "The site's name uses unusual letters, which can imitate another site.")
-LOCAL = Ruling(Level.ASK, "This address is on your own network or PC.")
-ODD_PORT = Ruling(Level.ASK, "The address uses an unusual port.")
-LONG = Ruling(Level.ASK, "The address is unusually long and could carry information with it.")
-CARRIES = Ruling(Level.ASK, "This address takes the text below to that site.")
+LOCAL = Ruling(Level.ASK, "This address is on your own network or PC.", "address")
+ODD_PORT = Ruling(Level.ASK, "The address uses an unusual port.", "address")
+LONG = Ruling(Level.ASK, "The address is unusually long and could carry information with it.", "address")
+CARRIES = Ruling(Level.ASK, "This address takes the text below to that site.", "address")
 DRAFTS = {
-    "Gmail": Ruling(Level.ASK, "Google gets this draft as soon as the page opens."),
-    "WhatsApp": Ruling(Level.ASK, "WhatsApp gets this draft as soon as the page opens."),
+    "Gmail": Ruling(Level.ASK, "Google gets this draft as soon as the page opens.", "draft"),
+    "WhatsApp": Ruling(Level.ASK, "WhatsApp gets this draft as soon as the page opens.", "draft"),
 }
 
 # Paths that may carry a query, because the query is what the owner searches for or watches. "/x/..." stands for
@@ -123,6 +123,13 @@ def sent_along(address: str) -> str:
     if fragment:
         lines.append(f"after the #: {unquote(fragment)}")
     return "\n".join(_in_one_line(line) for line in lines)
+
+
+def values_in(address: str) -> list[str]:
+    """What stands after the ? and the #, without the names in front of the signs."""
+    before, _, fragment = address.partition("#")
+    parts = [part.partition("=") for part in before.partition("?")[2].split("&") if part]
+    return [unquote_plus(value if sign else name) for name, sign, value in parts] + [unquote(fragment)]
 
 
 def draft_in(address: str) -> Draft | None:

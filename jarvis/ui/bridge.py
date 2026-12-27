@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import secrets
@@ -14,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from jarvis import log
 from jarvis.safety.levels import Level
 from jarvis.safety.urls import judge_url
+from jarvis.settings import LANGUAGES
 from jarvis.ui.told import Told, add_joined
 
 if TYPE_CHECKING:
@@ -22,18 +24,36 @@ if TYPE_CHECKING:
 
 BATCH_SECONDS = 0.04
 # Of these, only the last one in a batch still matters.
-ONLY_LAST = ("level", "status", "state")
+ONLY_LAST = ("level", "room", "status", "state", "gauges", "playing", "sound", "programs", "behind")
+
+PARTS = (
+    "page.css",
+    "desk.css",
+    "page.js",
+    "looks.js",
+    "figure.js",
+    "space.js",
+    "core.js",
+    "frames.js",
+    "desk.js",
+)
+FONTS = ("rajdhani-medium.woff2", "rajdhani-bold.woff2", "orbitron.ttf")
 
 LONGEST_TEXT = 20_001
 LONGEST_KEY = 500
 LONGEST_ID = 64
+LONGEST_COPY = 2_000_000
 
 
-def build_page() -> str:
-    """The page with its style and its script placed inline. The policy lets only the script with the nonce run."""
+def build_page(look: str) -> str:
+    """The page with its styles, scripts and fonts placed inline, in the colours of that look.
+
+    The policy lets only the script with the nonce run.
+    """
     folder = Path(__file__).parent
-    parts = {name: (folder / name).read_text(encoding="utf-8") for name in ("page.css", "page.js")}
-    parts["nonce"] = secrets.token_urlsafe(16)
+    parts = {name: (folder / name).read_text(encoding="utf-8") for name in PARTS}
+    parts |= {name: base64.b64encode((folder / "fonts" / name).read_bytes()).decode() for name in FONTS}
+    parts |= {"nonce": secrets.token_urlsafe(16), "look": look}
     page = (folder / "page.html").read_text(encoding="utf-8")
     return re.sub(r"\{\{(.+?)\}\}", lambda place: parts[place[1]], page)
 
@@ -52,6 +72,9 @@ class PageApi:
 
     def ready(self, *given: object) -> None:
         self._post("ready", given)
+
+    def expect(self, *given: object) -> None:
+        self._post("expect", given)
 
     def send_text(self, *given: object) -> None:
         self._post("send_text", given)
@@ -80,6 +103,9 @@ class PageApi:
     def open_link(self, *given: object) -> None:
         self._post("open_link", given)
 
+    def copy(self, *given: object) -> None:
+        self._post("copy", given)
+
     def open_key_page(self, *given: object) -> None:
         self._post("open_key_page", given)
 
@@ -104,8 +130,53 @@ class PageApi:
     def choose_voice(self, *given: object) -> None:
         self._post("choose_voice", given)
 
+    def choose_language(self, *given: object) -> None:
+        self._post("choose_language", given)
+
     def hear_voice(self, *given: object) -> None:
         self._post("hear_voice", given)
+
+    def desk(self, *given: object) -> None:
+        self._post("desk", given)
+
+    def open_model_panel(self, *given: object) -> None:
+        self._post("open_model_panel", given)
+
+    def close_model_panel(self, *given: object) -> None:
+        self._post("close_model_panel", given)
+
+    def choose_model(self, *given: object) -> None:
+        self._post("choose_model", given)
+
+    def use_model_before(self, *given: object) -> None:
+        self._post("use_model_before", given)
+
+    def open_price_page(self, *given: object) -> None:
+        self._post("open_price_page", given)
+
+    def attach(self, *given: object) -> None:
+        self._post("attach", given)
+
+    def detach(self, *given: object) -> None:
+        self._post("detach", given)
+
+    def open_talks(self, *given: object) -> None:
+        self._post("open_talks", given)
+
+    def close_talks(self, *given: object) -> None:
+        self._post("close_talks", given)
+
+    def find_talks(self, *given: object) -> None:
+        self._post("find_talks", given)
+
+    def delete_talk(self, *given: object) -> None:
+        self._post("delete_talk", given)
+
+    def keep_talks(self, *given: object) -> None:
+        self._post("keep_talks", given)
+
+    def open_talk(self, *given: object) -> None:
+        self._post("open_talk", given)
 
 
 def make_post(app: App, sender: PageSender) -> Callable[..., None]:
@@ -125,6 +196,8 @@ def _pass_on(app: App, sender: PageSender, *given: object) -> None:
     match given:
         case ("ready", ()):
             sender.page_ready()
+        case ("expect", ()):
+            app.expect()
         case ("send_text", (str(text),)):
             app.send_text(text[:LONGEST_TEXT], False)
         case ("stop", ()):
@@ -143,6 +216,10 @@ def _pass_on(app: App, sender: PageSender, *given: object) -> None:
             app.new_conversation()
         case ("open_link", (str(url),)) if judge_url(url)[0].level != Level.BLOCK:
             app.open_link(url)
+        case ("copy", (str(copy_id), str(text), str(html))) if (
+            len(copy_id) <= LONGEST_ID and max(len(text), len(html)) <= LONGEST_COPY
+        ):
+            app.copy(copy_id, text, html)
         case ("open_key_page", ()):
             app.open_key_page()
         case ("save_key", (str(key),)) if len(key) <= LONGEST_KEY:
@@ -159,8 +236,38 @@ def _pass_on(app: App, sender: PageSender, *given: object) -> None:
             app.save_voice_key(key)
         case ("choose_voice", (str(voice_id),)) if len(voice_id) <= LONGEST_ID:
             app.choose_voice(voice_id)
+        case ("choose_language", (str(choice),)) if choice in LANGUAGES:
+            app.choose_language(choice)
         case ("hear_voice", (str(voice_id),)) if len(voice_id) <= LONGEST_ID:
             app.hear_voice(voice_id)
+        case ("desk", tuple(what)):
+            app.use_desk(what)
+        case ("open_model_panel", ()):
+            app.open_model_panel()
+        case ("close_model_panel", ()):
+            app.close_model_panel()
+        case ("choose_model", (str(model),)) if len(model) <= LONGEST_ID:
+            app.choose_model(model)
+        case ("use_model_before", ()):
+            app.use_model_before()
+        case ("open_price_page", ()):
+            app.open_price_page()
+        case ("attach", (str(file_id), str(name), int(number), int(of), str(data))) if len(file_id) <= LONGEST_ID:
+            app.attach(file_id, name[:LONGEST_KEY], number, of, data)
+        case ("detach", (str(file_id),)) if len(file_id) <= LONGEST_ID:
+            app.detach(file_id)
+        case ("open_talks", ()):
+            app.open_talks()
+        case ("close_talks", ()):
+            app.close_talks()
+        case ("find_talks", (str(words),)):
+            app.find_talks(words[:LONGEST_KEY])
+        case ("open_talk", (str(talk_id),)) if len(talk_id) <= LONGEST_ID:
+            app.open_talk(talk_id)
+        case ("delete_talk", (str(talk_id),)) if len(talk_id) <= LONGEST_ID:
+            app.delete_talk(talk_id)
+        case ("keep_talks", (bool(on),)):
+            app.keep_talks(on)
 
 
 class PageSender:
@@ -174,6 +281,10 @@ class PageSender:
         self._is_ready = False
         self._is_stopping = False
         self._start_thread()
+
+    @property
+    def is_ready(self) -> bool:
+        return self._is_ready
 
     def push(self, event: Event) -> None:
         with self._changed:

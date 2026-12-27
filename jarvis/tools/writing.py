@@ -13,18 +13,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
 from jarvis import store
+from jarvis.brain.tool import tool
 from jarvis.errors import ToolFailed
-from jarvis.lines import ADD_TO_FILE, ADD_TO_PAGE, CREATE_FILE, CREATE_PAGE, REPLACE_FILE
+from jarvis.lines import ADD_TO_FILE, ADD_TO_PAGE, CREATE_FILE, CREATE_PAGE, CREATE_SCRIPT, REPLACE_FILE
 from jarvis.safety.approvals import Block, changed_lines, make_card
-from jarvis.safety.files import PARTS_OF_PAGES, WEB_PAGES, ending, judge_write, resolve
-from jarvis.safety.levels import Level
+from jarvis.safety.files import PARTS_OF_PAGES, WEB_PAGES, WRITE_PROFILE, WRITE_UNKNOWN, ending, judge_write, resolve
 from jarvis.tools.paths import check_again, explaining, must_be_file, not_blocked, shown
 from jarvis.tools.reading import NOT_TEXT, read_plain
 
 if TYPE_CHECKING:
     from jarvis.safety.approvals import Card
     from jarvis.safety.files import Target
-    from jarvis.safety.levels import Ruling
+    from jarvis.safety.levels import Level, Ruling
     from jarvis.tools.registry import Services
 
 MOST_CHANGED_LINES = 200
@@ -32,6 +32,22 @@ LINES_AROUND = 2
 # What Python puts in the place of bytes that mean nothing.
 UNREADABLE = "\ufffd"
 MOST_PAGES = 500
+
+# How the pages begin that Jarvis makes. Behind this, a browser runs only what the page says itself and what comes from
+# the internet, and nothing out of other files on the PC: Jarvis may write text files without asking, so the owner may
+# never have seen what is in them.
+PAGE_START = (
+    "<!doctype html>\n"
+    '<meta charset="utf-8">\n'
+    '<meta http-equiv="Content-Security-Policy" content="'
+    "script-src 'unsafe-inline' 'unsafe-eval' https: blob: data:; "
+    "frame-src https: blob: data:; object-src 'none'; base-uri 'none'\">\n"
+)
+DOCTYPE = re.compile(r"\A\s*<!doctype[^>]*>\s*", re.IGNORECASE)
+# What wouldn't work behind it.
+NEEDS_FILES = re.compile(
+    r"<(?:(?:script|i?frame)\b[^>]*?\ssrc\s*=(?!\s*[\"']?(?:https|blob|data):)|(?:embed|object)\b)", re.IGNORECASE
+)
 
 
 class OwnFiles:
@@ -67,17 +83,33 @@ class OwnFiles:
         except OSError:
             return False
 
+    def may_open(self, page: Path) -> bool:
+        """Whether every word in this page comes from Jarvis, and nothing but those words can run in it."""
+        return self.has(page) and _begins_right(page)
+
+
+def renew_page(s: Services, page: Path) -> None:
+    """Gives a page that Jarvis made before version 1.3 the beginning that its pages have now, if the page can work with
+    it. Without it, the owner may be asked before the page is opened."""
+    if ending(page) not in WEB_PAGES or not s.own_files.has(page) or _begins_right(page):
+        return
+    with contextlib.suppress(OSError, UnicodeError, ToolFailed, store.SaveError):
+        text = page.read_text(encoding="utf-8", newline="")
+        if not NEEDS_FILES.search(text):
+            keep_old_version(s, page)
+            data = _with_start(text).encode()
+            store.write_bytes(page, data)
+            s.own_files.note(page, data)
+
 
 def tools(s: Services) -> list[Any]:
-    from anthropic import beta_tool
-
-    @beta_tool(eager_input_streaming=True)
+    @tool
     def write_file(path: str, text: str, mode: Literal["new", "append", "replace"] = "new") -> str:
         """Create a plain text file, making its folder if needed, or change one that is there. Before a file is changed, the old version is kept as a backup.
 
         Args:
             path: The full path, or one that starts with Desktop, Documents, Downloads, Pictures, Music or Videos.
-            text: Everything the file should contain, or with append only what is to be added.
+            text: Everything the file should contain, or with append only what is to be added. A web page can't run scripts from other files on the PC, so put them into the page itself.
             mode: new creates a file, and does nothing if there already is one. append adds the text on a new line at the end. replace puts the text in the place of everything that is in the file, so use it for a change in the middle too.
         """
         target = resolve(path, s.paths)
@@ -86,9 +118,13 @@ def tools(s: Services) -> list[Any]:
         ruling = not_blocked(judge_write(target, s.paths, adds=adds, is_own=is_own))
         must_be_file(target)
         if target.exists and mode == "new":
-            raise ToolFailed(_already_there(target.path))
+            raise ToolFailed(already_there(target.path))
         # Half a surrogate pair can't be saved in any encoding.
         text = text.encode("utf-8", "replace").decode()
+        is_page, is_loose = ending(target.path) in WEB_PAGES, False
+        if is_page:
+            text, is_loose = _as_page(target, text, adds, is_own)
+            ruling = judge_write(target, s.paths, adds=adds, is_own=is_own, is_loose=is_loose)
         if target.exists and adds:
             # Whether that can be done has to be clear before the owner is asked.
             with explaining(target.path):
@@ -96,18 +132,18 @@ def tools(s: Services) -> list[Any]:
         s.require(ruling, lambda level: _card(s, level, ruling, target, text, adds))
         check_again(s, {path: target})
         if not target.exists:
-            _write_new(target.path, text.encode())
+            write_new(target.path, text.encode())
             s.own_files.note(target.path, text.encode())
             return f"Created {target.path} ({len(text)} characters)."
         # Somebody may have changed it while the card was open.
         is_own = is_own and s.own_files.has(target.path)
-        backup = _keep_old_version(s, target.path)
+        backup = keep_old_version(s, target.path)
         with explaining(target.path):
             data = _with_added(target.path, text) if adds else text.encode()
         store.write_bytes(target.path, data)
-        # When a file of the owner's was replaced, most of its words may still be theirs, so the next change needs a yes
-        # again. Whatever goes into a web page needs one anyway, and with it the page may be opened.
-        if is_own or (not adds and ending(target.path) in WEB_PAGES):
+        # When a file of the owner's was replaced, most of its words may still be theirs, so it doesn't become Jarvis's.
+        # Whatever goes into a web page has to be wanted anyway, and then the page may be opened, too.
+        if is_own or (is_page and not adds and not is_loose):
             s.own_files.note(target.path, data)
         done = f"Added {len(text)} characters to" if adds else "Replaced"
         return f"{done} {target.path}. The old version is kept at {backup}."
@@ -120,6 +156,31 @@ def _parse_pages(value: Any) -> dict[str, str]:
     if not isinstance(pages, dict) or not all(re.fullmatch("[0-9a-f]{64}", str(digest)) for digest in pages.values()):
         raise ValueError("not a list of pages")
     return pages
+
+
+def _as_page(page: Target, text: str, adds: bool, is_own: bool) -> tuple[str, bool]:
+    """What goes into the page, and whether the page can then run scripts from other files."""
+    begins_right = not page.exists or _begins_right(page.path)
+    if page.exists and adds:
+        return text, not begins_right
+    # One of the owner's pages may need its other files, and then it has to stay as it is.
+    if begins_right or (is_own and not NEEDS_FILES.search(text)):
+        text = _with_start(text)
+    return text, not text.startswith(PAGE_START)
+
+
+def _with_start(text: str) -> str:
+    # What Claude has read and gives back has it already.
+    return text if text.startswith(PAGE_START) else PAGE_START + DOCTYPE.sub("", text)
+
+
+def _begins_right(page: Path) -> bool:
+    start = PAGE_START.encode()
+    try:
+        with open(page, "rb") as file:
+            return file.read(len(start)) == start
+    except OSError:
+        return False
 
 
 def _with_added(path: Path, text: str) -> bytes:
@@ -141,9 +202,9 @@ def _with_added(path: Path, text: str) -> bytes:
 
 
 def _card(s: Services, level: Level, ruling: Ruling, target: Target, text: str, adds: bool) -> Card:
-    is_script = level == Level.ASK_CLICK
+    is_script = ruling in (WRITE_UNKNOWN, WRITE_PROFILE)
     is_page = ending(target.path) in PARTS_OF_PAGES
-    thing = "script" if is_script else "web page" if ending(target.path) in WEB_PAGES else "file"
+    thing = "web page" if ending(target.path) in WEB_PAGES else "script" if is_script else "file"
     rows = [("File", shown(target.path, s.paths))]
     blocks = []
     if not target.exists:
@@ -160,6 +221,8 @@ def _card(s: Services, level: Level, ruling: Ruling, target: Target, text: str, 
         rows.append(("Why you're asked", ruling.reason))
     if target.exists:
         rows.append(("Backup", f"The old version is kept in {shown(s.paths.backups, s.paths)}."))
+    if is_script:
+        question = CREATE_SCRIPT
     blocks.append(Block(label, "code" if is_script or is_page else "text", text))
     return make_card(
         tool="write_file",
@@ -188,14 +251,11 @@ def _changes(path: Path, text: str) -> str:
     return "\n".join(lines) if changed <= MOST_CHANGED_LINES else ""
 
 
-def _already_there(path: Path) -> str:
-    return (
-        f"{path} already exists, so nothing was written. "
-        "Use append to add to it, replace to change it, or another name."
-    )
+def already_there(path: Path, instead: str = "Use append to add to it, replace to change it, or another name.") -> str:
+    return f"{path} already exists, so nothing was written. {instead}"
 
 
-def _keep_old_version(s: Services, path: Path) -> Path:
+def keep_old_version(s: Services, path: Path) -> Path:
     backup = store.unused(s.paths.backups / f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}")
     try:
         shutil.copy2(path, backup)
@@ -206,13 +266,13 @@ def _keep_old_version(s: Services, path: Path) -> Path:
     return backup
 
 
-def _write_new(path: Path, data: bytes) -> None:
+def write_new(path: Path, data: bytes) -> None:
     with explaining(path):
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             file = open(path, "xb")
         except FileExistsError:
-            raise ToolFailed(_already_there(path)) from None
+            raise ToolFailed(already_there(path)) from None
         try:
             with file:
                 file.write(data)

@@ -55,6 +55,10 @@ Block = dict[str, Any]
 # The rules of 11.5. Each check raises Refused at the first thing that is wrong.
 # ---------------------------------------------------------------------------------------------------------------------
 
+# A line in the list of a window, and in what has changed there: 12 button "Send".
+LINE_OF_LIST = re.compile(r'^ *(?:[+~-] )?(\d+) [a-z ]+? "(.*?)"(?= = | \[|$)', re.M)
+
+
 class Refused(Exception):
     def __init__(self, rule: str, text: str, status: int = 400, kind: str = "invalid_request_error", exact: bool = False) -> None:
         super().__init__(f"{rule}: {text}")
@@ -181,6 +185,10 @@ def check_fields(body: Any) -> None:
     if unknown := sorted(set(body) - TOP_FIELDS):
         raise Refused("R4", f"{unknown[0]}: Extra inputs are not permitted")
     limit = body["max_tokens"]
+    if limit == 0:
+        if body.get("stream") or (body.get("output_config") or {}).get("format") or "cache_control" in body:
+            raise Refused("R4", "max_tokens: 0 can't be streamed, has no format, and keeps nothing of the message")
+        return
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 128_000:
         raise Refused("R4", "max_tokens: must be a number from 1 to 128000")
     if body.get("stream") is not True:
@@ -494,6 +502,30 @@ def check_replies(body: dict[str, Any], sent: list[Sent]) -> None:
         raise Refused("R17", f"container: must be {container}, because a reply in this conversation came with it")
 
 
+def is_for_hands(body: dict[str, Any]) -> bool:
+    """Whether a request comes from the loop that works in another app (docs/FEATURE-3-APPS.md)."""
+    return any(tool.get("name") == "finish" for tool in body.get("tools") or [])
+
+
+def texts_of(message: dict[str, Any]) -> list[str]:
+    """The texts of a message, also those in its tool results."""
+    blocks: list[Block] = []
+    for block in blocks_of(message):
+        content = block.get("content") or []
+        blocks += [block] if block["type"] != "tool_result" else [text(content)] if isinstance(content, str) else content
+    return [block["text"] for block in blocks if block["type"] == "text"]
+
+
+def check_untrusted(body: dict[str, Any]) -> None:
+    if not is_for_hands(body):
+        return
+    for i, message in enumerate(body["messages"]):
+        if message["role"] == "user":
+            outside = re.sub(r"<(untrusted|task)\b[^>]*>.*?</\1>", "", "\n".join(texts_of(message)), flags=re.S)
+            if found := LINE_OF_LIST.search(outside):
+                raise Refused("R18", f"messages.{i}: a line of the window stands outside of <untrusted>: {found[0].strip()[:60]}")
+
+
 def check_request(headers: dict[str, str], body: Any, key: str, sent: list[Sent]) -> None:
     betas = check_headers(headers, key)
     check_fields(body)
@@ -508,6 +540,7 @@ def check_request(headers: dict[str, str], body: Any, key: str, sent: list[Sent]
     check_tool_pairs(turns)
     check_server_tools(turns)
     check_replies(body, sent)
+    check_untrusted(body)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -961,6 +994,41 @@ def inner_answer(turn: Turn) -> Answer:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# Working in another app: docs/FEATURE-3-APPS.md, section 11
+# ---------------------------------------------------------------------------------------------------------------------
+
+def number_of(name: Any, told: str) -> Any:
+    """The number of the line that "=Send" stands for: the last one with this name, or with one that begins with it."""
+    if not str(name).startswith("="):
+        return name
+    lines = [(found[2], int(found[1])) for found in LINE_OF_LIST.finditer(told)]
+    for fits in (str.__eq__, str.startswith):
+        if numbers := [number for line, number in lines if fits(line, name.removeprefix("="))]:
+            return numbers[-1]
+    raise Refused("R18", f'no line in the window has the name "{name}"')
+
+
+def hands_answer(turn: Turn) -> Answer:
+    """Plays the calls of the task, one for each reply: `play [["press", {"number": "=Send", ...}], ...]`. A list of calls
+    in place of one is a reply with several. After the last one, and for any other task, it is finished."""
+    first = "\n".join(texts_of(turn.body["messages"][0]))
+    task = re.search(r"<task>\n(.*?)\n</task>", first, re.S)[1]
+    replies = sum(message["role"] == "assistant" for message in turn.body["messages"])
+    plays = json.loads(task.removeprefix("play ")) if task.startswith("play ") else []
+    if replies >= len(plays):
+        report = "\n\n".join(turn.results()) or task
+        return Reply([call("finish", {"done": True, "report": report})], "tool_use")
+    told = "\n".join(part for message in turn.body["messages"] for part in texts_of(message))
+    calls_now = [plays[replies]] if isinstance(plays[replies][0], str) else plays[replies]
+    blocks = []
+    for name, given in calls_now:
+        numbers = {"number": number_of(given["number"], told)} if "number" in given else {}
+        shows = {"shows": [number_of(each, told) for each in given["shows"]]} if "shows" in given else {}
+        blocks.append(call(name, {**given, **numbers, **shows}))
+    return Reply(blocks, "tool_use")
+
+
+# ---------------------------------------------------------------------------------------------------------------------
 # Choosing the answer
 # ---------------------------------------------------------------------------------------------------------------------
 
@@ -1145,20 +1213,37 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         fake = self.server.fake
-        data = self.rfile.read(int(self.headers.get("content-length", 0)))
+        length = int(self.headers.get("content-length", 0))
+        data = self.rfile.read(length)
+        if len(data) < length:
+            # Broken off while it was still being sent, as when the owner says stop at that moment
+            self.close_connection = True
+            fake.count_hang_up()
+            return
         try:
             body = json.loads(data)
         except ValueError:
             body = None
-        record = fake.record(self, body)
+        only_reads = isinstance(body, dict) and body.get("max_tokens") == 0
+        record = fake.record(self, body, only_reads)
         try:
             if self.path.partition("?")[0] != "/v1/messages":
                 raise Refused("R4", f"there is no {self.path}", 404, "not_found_error")
             check_request(record["headers"], body, fake.key, fake.sent)
+            if only_reads:
+                record["status"] = 200
+                usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+                self.send_json(200, {"id": new_id("msg"), "type": "message", "role": "assistant", "model": body["model"], "content": [],
+                                     "stop_reason": "max_tokens", "stop_sequence": None, "usage": usage})
+                return
             answer = fake.choose(record, data)
         except Refused as e:
             fake.note(e)
             self.send_failure(record, e.status, e.kind, e.answer)
+            return
+        except ConnectionError:
+            # Jarvis was closed at the moment in which it got its answer.
+            self.close_connection = True
             return
         except Exception:
             # A fault in this file must not look like a fault in Jarvis.
@@ -1242,6 +1327,7 @@ class FakeClaude:
     def __init__(self, port: int = 0, key: str = DEFAULT_KEY) -> None:
         self.key = key
         self.requests: list[dict[str, Any]] = []
+        self.prepared: list[dict[str, Any]] = []            # those with max_tokens 0, which nobody gets an answer to
         self.violations: list[str] = []
         self.hung_up = 0
         self.sent: list[Sent] = []
@@ -1270,10 +1356,10 @@ class FakeClaude:
             if not self._changed.wait_for(until, seconds):
                 raise TimeoutError(f"Not within {seconds} s. {len(self.requests)} requests, {self.hung_up} hang-ups, {self.violations}")
 
-    def record(self, handler: Handler, body: Any) -> dict[str, Any]:
+    def record(self, handler: Handler, body: Any, only_reads: bool = False) -> dict[str, Any]:
         entry = {"path": handler.path, "headers": {k.lower(): v for k, v in handler.headers.items()}, "body": body, "status": None}
         with self._changed:
-            self.requests.append(entry)
+            (self.prepared if only_reads else self.requests).append(entry)
             self._changed.notify_all()
         return entry
 
@@ -1295,7 +1381,10 @@ class FakeClaude:
             self._repeats[data] += 1
         words, replies = owner_words(body["messages"])
         turn = Turn(body, "anthropic-beta" in record["headers"], words, replies, repeat)
-        answer = inner_answer(turn) if (body.get("output_config") or {}).get("format") else outer_answer(turn)
+        if is_for_hands(body):
+            answer = hands_answer(turn)
+        else:
+            answer = inner_answer(turn) if (body.get("output_config") or {}).get("format") else outer_answer(turn)
         if isinstance(answer, Reply):
             self._complete(answer, body)
         return answer

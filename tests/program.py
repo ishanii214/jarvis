@@ -18,12 +18,14 @@ from typing import Any
 import psutil
 
 import limits
+from limits import PATIENCE
 from devtools import Page, ScriptError, pages_at
 from fake_claude import FakeClaude
 from helpers import PROGRAM, command_line
 
-PYTHON = PROGRAM / ".venv" / "Scripts" / "python.exe"
+PYTHON = (PROGRAM / ".venv" / "Scripts" / "python.exe").resolve()      # a copy of Jarvis may use the libraries of another through a link
 PYTHONW = PYTHON.with_name("pythonw.exe")
+HOME = PYTHON.parents[2]                # where the libraries really are: here, or in the Jarvis that this one is a copy of
 WM_CLOSE = 0x0010
 PACK = Path(tempfile.gettempdir()) / "jarvis-tests" / "modules.pack"     # check A18 leaves the pack here that it has made
 _user = ctypes.WinDLL("user32", use_last_error=True)
@@ -40,7 +42,7 @@ def switches(root: Path, fake: FakeClaude | None, **more: str | None) -> dict[st
     env = {k: v for k, v in os.environ.items() if not k.upper().startswith(("ANTHROPIC", "ELEVENLABS", "JARVIS_", "WEBVIEW2_")) and k.upper() not in limits.SPARING}
     env |= {"JARVIS_DATA_DIR": str(root), "JARVIS_DRY_RUN": "1", "JARVIS_HIDDEN": "1", "JARVIS_AUDIO_IN": str(root.parent / "in.wav"),
             "JARVIS_AUDIO_OUT": str(root.parent / "out.wav"), "PYTHONDONTWRITEBYTECODE": "1", "PYTHONPATH": str(PROGRAM / "tests" / "quiet"),
-            "JARVIS_BASE_URL": fake.url if fake else "http://127.0.0.1:9"}
+            "JARVIS_BASE_URL": fake.url if fake else "http://127.0.0.1:9"} | ({} if HOME == PROGRAM else {"JARVIS_PROGRAM_DIR": str(HOME)})
     for name, value in more.items():
         env.pop(name, None)
         if value is not None:
@@ -211,7 +213,7 @@ class Program:
 
     def window(self, seconds: float = 20) -> int:
         """The handle of the window, which is there although it is hidden."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while time.monotonic() < until:
             pids = {p.pid for p in self.processes()}
             found = [handle for handle, title in self._do(lambda: windows_of(pids)) if title == "Jarvis"]
@@ -225,14 +227,14 @@ class Program:
         self.processes()
         handle, pressed = self.window(), time.monotonic()
         assert self._do(lambda: _user.PostMessageW(wintypes.HWND(handle), WM_CLOSE, 0, 0))
-        code = self.process.wait(20)
+        code = self.process.wait(20 * PATIENCE)
         return code, time.monotonic() - pressed
 
     def left(self) -> list[str]:
         """What is still running of it. The browser processes of WebView2 end by themselves, about 3 s after the window (measured)."""
-        _, alive = psutil.wait_procs(self.processes(), timeout=1)
+        _, alive = psutil.wait_procs(self.processes(), timeout=1 * PATIENCE)
         names = {p.pid: p.name() for p in alive if p.is_running()}
-        _, longer = psutil.wait_procs([p for p in alive if names.get(p.pid) == "msedgewebview2.exe"], timeout=10)
+        _, longer = psutil.wait_procs([p for p in alive if names.get(p.pid) == "msedgewebview2.exe"], timeout=10 * PATIENCE)
         return [name for pid, name in names.items() if name != "msedgewebview2.exe" or pid in {p.pid for p in longer}]
 
     @property
@@ -242,7 +244,7 @@ class Program:
 
     def page_again(self, seconds: float) -> Page:
         """The page after its process has ended. The connection to the dead one is of no use any more, so each try makes a new one."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while True:
             if self._page:
                 self._page.close()
@@ -277,8 +279,8 @@ class Program:
                 p.kill()
             except psutil.Error:
                 pass
-        psutil.wait_procs(self.processes(), timeout=5)
-        self.process.wait(5)
+        psutil.wait_procs(self.processes(), timeout=5 * PATIENCE)
+        self.process.wait(5 * PATIENCE)
 
 
 class Console:
@@ -313,7 +315,7 @@ class Console:
 
     def until(self, words: str, seconds: float = 60, after: int = 0) -> int:
         """Waits until some words have been printed. Gives back the place after them."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while words not in self._take()[after:]:
             assert time.monotonic() < until, f"{words!r} didn't come:\n{self.text[-1500:]}"
             time.sleep(0.02)
@@ -325,7 +327,7 @@ class Console:
         self.process.stdin.flush()
 
     def end(self, seconds: float = 15) -> int:
-        code = self.process.wait(seconds)
+        code = self.process.wait(seconds * PATIENCE)
         time.sleep(0.1)
         self._take()
         return code

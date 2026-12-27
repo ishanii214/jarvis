@@ -9,7 +9,8 @@ import httpx2
 import pytest
 
 from helpers import table_rows
-from jarvis.brain.client import CallFailed
+from jarvis.brain.claude.errors import code_of
+from jarvis.brain.mind import CallFailed
 from jarvis.brain.problems import Problem, problem, problem_from
 
 BILLING = "https://platform.claude.com/spending/billing"
@@ -24,8 +25,10 @@ def spec_problems() -> dict[str, Problem]:
     for code, _, text, button in table_rows("### 10.1 Problems with Claude"):
         code = code.strip("`")
         text = re.match(r'"(.*?)"(?: The key panel opens\.)?$', text)[1]
-        link = {"Open the billing page": BILLING, "Open the Console": CONSOLE, "": ""}[button]
-        found[code] = Problem(code, text.replace("{model}", "claude-opus-5-6"), link, button, code in STARTS_AFRESH)
+        button, opens_panel, _ = re.fullmatch(r'"?([^"]*)"?( opens the panel of (.*))?', button).groups()
+        link = {"Open the billing page": BILLING, "Open the Console": CONSOLE}.get(button, "")
+        assert bool(button) == bool(link or opens_panel)
+        found[code] = Problem(code, text.replace("{model}", "Opus 5.6"), link, button, code in STARTS_AFRESH, "model_panel" if opens_panel else "")
     assert len(found) == 23
     return found
 
@@ -38,6 +41,10 @@ def status_error(kind: type[anthropic.APIStatusError], status: int, error_type: 
     if code:
         error["details"] = {"error_code": code}
     return kind("some words that must not matter", response=httpx2.Response(status, request=REQUEST), body={"type": "error", "error": error})
+
+
+def failed(error: BaseException, opened: bool) -> CallFailed:
+    return CallFailed(error, opened, code_of(error, opened))
 
 
 def timed_out(cause: BaseException | None) -> anthropic.APITimeoutError:
@@ -85,7 +92,7 @@ ALWAYS = [
 @pytest.mark.parametrize("first_call", [False, True])
 @pytest.mark.parametrize("error, code", ALWAYS, ids=lambda value: value if isinstance(value, str) else type(value).__name__)
 def test_b13_whatever_the_moment(error: BaseException, code: str, first_call: bool, opened: bool) -> None:
-    assert problem_from(CallFailed(error, opened), first_call, "claude-opus-5-6") == SPEC_PROBLEMS[code]
+    assert problem_from(failed(error, opened), first_call, "claude-opus-5-6") == SPEC_PROBLEMS[code]
 
 
 @pytest.mark.parametrize("first_call", [False, True])
@@ -93,28 +100,28 @@ def test_b13_a_bad_request_for_want_of_credit(first_call: bool) -> None:
     """The conversation goes on once there is credit again. The SDK puts the whole answer into the text of the error."""
     answer = {"type": "error", "error": {"type": "invalid_request_error", "message": "Your credit balance is too low to access the Anthropic API."}}
     error = anthropic.BadRequestError(f"Error code: 400 - {answer}", response=httpx2.Response(400, request=REQUEST), body=answer)
-    assert problem_from(CallFailed(error, False), first_call, "claude-opus-5-6") == SPEC_PROBLEMS["no_credit"]
+    assert problem_from(failed(error, False), first_call, "claude-opus-5-6") == SPEC_PROBLEMS["no_credit"]
 
 
 def test_b13_a_bad_request_first_and_later() -> None:
     error = status_error(anthropic.BadRequestError, 400, "invalid_request_error")
-    assert problem_from(CallFailed(error, False), True, "claude-opus-5-6") == SPEC_PROBLEMS["first_bad_request"]
-    assert problem_from(CallFailed(error, False), False, "claude-opus-5-6") == SPEC_PROBLEMS["bad_request"]
+    assert problem_from(failed(error, False), True, "claude-opus-5-6") == SPEC_PROBLEMS["first_bad_request"]
+    assert problem_from(failed(error, False), False, "claude-opus-5-6") == SPEC_PROBLEMS["bad_request"]
 
 
 def test_b13_a_lost_connection_before_and_after_the_stream_opened() -> None:
     error = anthropic.APIConnectionError(message="x", request=REQUEST)
-    assert problem_from(CallFailed(error, False), False, "claude-opus-5-6") == SPEC_PROBLEMS["offline"]
-    assert problem_from(CallFailed(error, True), False, "claude-opus-5-6") == SPEC_PROBLEMS["cut_off"]
+    assert problem_from(failed(error, False), False, "claude-opus-5-6") == SPEC_PROBLEMS["offline"]
+    assert problem_from(failed(error, True), False, "claude-opus-5-6") == SPEC_PROBLEMS["cut_off"]
 
 
 def test_b13_a_time_limit_while_connecting() -> None:
     error = timed_out(httpx2.ConnectTimeout("x"))
-    assert problem_from(CallFailed(error, False), False, "claude-opus-5-6") == SPEC_PROBLEMS["offline"]
+    assert problem_from(failed(error, False), False, "claude-opus-5-6") == SPEC_PROBLEMS["offline"]
 
 
 def test_b13_anything_else_is_a_fault_of_jarvis() -> None:
-    assert problem_from(CallFailed(KeyError("x"), True), False, "claude-opus-5-6") == SPEC_PROBLEMS["internal"]
+    assert problem_from(failed(KeyError("x"), True), False, "claude-opus-5-6") == SPEC_PROBLEMS["internal"]
 
 
 @pytest.mark.parametrize("code", SPEC_PROBLEMS)
@@ -124,8 +131,8 @@ def test_b13_every_text(code: str) -> None:
 
 def test_b13_the_model_is_named() -> None:
     error = status_error(anthropic.NotFoundError, 404, "not_found_error")
-    text = problem_from(CallFailed(error, False), True, "claude-opus-9").text
-    assert text == "Claude doesn't know the model claude-opus-9. Put claude-opus-5-6 back into data\\settings.json and start Jarvis again."
+    text = problem_from(failed(error, False), True, "claude-opus-9").text
+    assert text == "Claude no longer offers Opus 9. Choose another model."
 
 
 def test_b13_no_text_shows_anything_technical() -> None:

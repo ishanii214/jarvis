@@ -12,9 +12,10 @@ from jarvis import log
 class Errands:
     """Does one job after the other in a thread of its own, and those that wait before it ends."""
 
-    def __init__(self) -> None:
+    def __init__(self, name: str = "errands") -> None:
+        self._name = name
         self._jobs: queue.SimpleQueue[Callable[[], None] | None] = queue.SimpleQueue()
-        self.threads = (threading.Thread(target=self._run, name="errands", daemon=True),)
+        self.threads = (threading.Thread(target=self._run, name=name, daemon=True),)
 
     def start(self) -> None:
         self.threads[0].start()
@@ -30,4 +31,4 @@ class Errands:
             try:
                 job()
             except Exception:
-                log.error("errands")
+                log.error(self._name)

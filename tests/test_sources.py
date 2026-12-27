@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from jarvis.brain.client import Reply
+from jarvis.brain.mind import Reply
 from jarvis.brain.sources import Source, collect_sources
 
 

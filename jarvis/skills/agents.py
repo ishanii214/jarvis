@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
-from jarvis.brain.client import CallFailed
+from jarvis.brain.mind import CallFailed, Request
 from jarvis.brain.problems import problem_from
 from jarvis.errors import ToolFailed
 from jarvis.reminders import spelled_out
@@ -17,16 +17,13 @@ from jarvis.skills.library import SkillInput
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from jarvis.brain.client import ClaudeClient, Reply
     from jarvis.brain.cost import Meter
+    from jarvis.brain.mind import Mind, Reply
     from jarvis.cancel import CancelToken
     from jarvis.paths import Paths
-    from jarvis.settings import Settings
     from jarvis.skills.runner import SkillRun
 
-MAX_TOKENS = 64_000
 EFFORT = "high"
-FALLBACK_BETA = "server-side-fallback-2026-07-01"
 TRIES = 2
 
 
@@ -71,15 +68,15 @@ class Verdict:
 class Agents:
     def __init__(
         self,
-        client: Callable[[], ClaudeClient],
+        client: Callable[[], Mind],
         plain: Callable[[], bool],
-        settings: Settings,
+        model: Callable[[], str],
         meter: Meter,
         paths: Paths,
     ) -> None:
         self._client = client
         self._plain = plain
-        self._model = settings.model
+        self._model = model
         self._meter = meter
         self._facts = prompts.workshop_facts(paths)
         self._notes = ""
@@ -153,15 +150,14 @@ class Agents:
 
     def _ask(self, role: str, prompt: str, schema: dict[str, Any], message: str, token: CancelToken) -> dict[str, Any]:
         """Makes the call, and once more when the answer isn't in the form it has to have."""
-        request: dict[str, Any] = {
-            "model": self._model,
-            "max_tokens": MAX_TOKENS,
-            "output_config": {"effort": EFFORT, "format": {"type": "json_schema", "schema": schema}},
-            "system": [{"type": "text", "text": f"{prompt}\n\n{self._facts}"}],
-            "messages": [{"role": "user", "content": [{"type": "text", "text": message}]}],
-        }
-        if not self._plain():
-            request |= {"betas": [FALLBACK_BETA], "fallbacks": "default"}
+        request = Request(
+            model=self._model(),
+            effort=EFFORT,
+            system=f"{prompt}\n\n{self._facts}",
+            messages=[{"role": "user", "content": [{"type": "text", "text": message}]}],
+            form=schema,
+            plain=self._plain(),
+        )
         for _ in range(TRIES):
             answer = self._answer(role, request, schema, token)
             if answer is not None:
@@ -169,13 +165,13 @@ class Agents:
         raise ToolFailed(f"The {role} gave an answer Jarvis couldn't read.")
 
     def _answer(
-        self, role: str, request: dict[str, Any], schema: dict[str, Any], token: CancelToken
+        self, role: str, request: Request, schema: dict[str, Any], token: CancelToken
     ) -> dict[str, Any] | None:
         """Makes one call. None means that the answer can't be read, which is worth another try."""
         try:
             reply = self._client().call(request, token)
         except CallFailed as failed:
-            raise ToolFailed(problem_from(failed, first_call=True, model=self._model).text) from failed
+            raise ToolFailed(problem_from(failed, first_call=True, model=request.model).text) from failed
         self._meter.add(reply)
         if reply.stop_reason == "refusal":
             raise ToolFailed(f"A safety check stopped the {role}, so the skill wasn't built.")

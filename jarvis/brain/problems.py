@@ -5,11 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from jarvis.lines import PROBLEMS, Line
-from jarvis.settings import Settings
+from jarvis.lines import PROBLEMS, TROUBLE, Line
+from jarvis.settings import Settings, model_name
 
 if TYPE_CHECKING:
-    from jarvis.brain.client import CallFailed
+    from jarvis.brain.mind import CallFailed
 
 CONSOLE = ("Open the Console", "https://platform.claude.com/")
 BILLING = ("Open the billing page", "https://platform.claude.com/spending/billing")
@@ -32,10 +32,7 @@ TEXTS = {
         "Your Anthropic account isn't allowed to use this model. Check in the Anthropic Console which workspace the key "
         "belongs to."
     ),
-    "no_model": (
-        "Claude doesn't know the model {model}. "
-        rf"Put {STANDARD_MODEL} back into data\settings.json and start Jarvis again."
-    ),
+    "no_model": "Claude no longer offers {model}. Choose another model.",
     "too_big": (
         "That was too much for Claude to take in at once, so I've started a new conversation. Ask again with less in "
         "one go."
@@ -78,17 +75,10 @@ BUTTONS = {
     "forbidden": CONSOLE,
     "first_bad_request": BILLING,
 }
-# The one message whose wording counts: nothing else tells this 400 from a history that Claude can't take.
-NO_CREDIT = "credit balance is too low"
+# Buttons that open something in Jarvis's own window.
+ACTIONS = {"no_model": ("Choose a model", "model_panel")}
 # The same history would be turned down again.
 ENDS_CONVERSATION = {"first_bad_request", "bad_request", "too_big", "refused_again", "context_full"}
-
-ERROR_EVENTS = {
-    "overloaded_error": "overloaded",
-    "rate_limit_error": "rate_limit",
-    "timeout_error": "timeout",
-    "api_error": "server",
-}
 
 
 @dataclass(frozen=True)
@@ -98,58 +88,23 @@ class Problem:
     link: str = ""
     link_label: str = ""
     new_conversation: bool = False
+    action: str = ""
 
     @property
     def spoken(self) -> Line:
         """The first sentence. What follows is advice, which is better read."""
         first = self.text.partition(". ")[0].removesuffix(".")
-        return Line(f"{first}.", PROBLEMS[self.code])
+        return Line(f"{first}.", PROBLEMS[self.code], TROUBLE)
 
 
 def problem(code: str, model: str = "") -> Problem:
     label, link = BUTTONS.get(code, ("", ""))
-    return Problem(code, TEXTS[code].replace("{model}", model), link, label, code in ENDS_CONVERSATION)
+    label, action = ACTIONS.get(code, (label, ""))
+    text = TEXTS[code].replace("{model}", model_name(model))
+    return Problem(code, text, link, label, code in ENDS_CONVERSATION, action)
 
 
 def problem_from(failed: CallFailed, first_call: bool, model: str) -> Problem:
     """Finds the problem behind a failed call. first_call: this conversation has no reply yet."""
-    return problem(_code_of(failed.error, failed.opened, first_call), model)
-
-
-def _code_of(error: BaseException, opened: bool, first_call: bool) -> str:
-    import anthropic
-    import httpx2
-
-    if isinstance(error, anthropic.APIStatusError) and error.status_code < 400:
-        # Claude reported it inside a stream that had started well.
-        return ERROR_EVENTS.get(error.type or "", "cut_off")
-    never_connected = isinstance(error.__cause__, httpx2.ConnectTimeout)
-    if isinstance(error, (anthropic.EnforcedSpendLimitReachedError, anthropic.ContractSpendLimitReachedError)):
-        return "spend_limit"
-    if isinstance(error, anthropic.OrganizationOnHoldError):
-        return "on_hold"
-    if isinstance(error, anthropic.APITimeoutError):
-        return "offline" if never_connected and not opened else "timeout"
-    if isinstance(error, anthropic.APIConnectionError):
-        return "cut_off" if opened else "offline"
-    if isinstance(error, (anthropic.GatewayTimeoutError, TimeoutError)):
-        return "timeout"
-    if isinstance(error, anthropic.BadRequestError):
-        if NO_CREDIT in str(error):
-            return "no_credit"
-        return "first_bad_request" if first_call else "bad_request"
-    for kind, code in (
-        (anthropic.AuthenticationError, "bad_key"),
-        (anthropic.PaymentRequiredError, "no_credit"),
-        (anthropic.PermissionDeniedError, "forbidden"),
-        (anthropic.NotFoundError, "no_model"),
-        (anthropic.ContentTooLargeError, "too_big"),
-        (anthropic.RateLimitError, "rate_limit"),
-        (anthropic.OverloadedError, "overloaded"),
-        (anthropic.APIStatusError, "server"),
-        (EOFError, "cut_off"),
-        ((ValueError, AssertionError), "bad_reply"),
-    ):
-        if isinstance(error, kind):
-            return code
-    return "internal"
+    code = "first_bad_request" if first_call and failed.code == "bad_request" else failed.code
+    return problem(code, model)

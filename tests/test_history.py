@@ -9,12 +9,14 @@ import pytest
 
 from fake_claude import to_send_back
 from helpers import compaction_text, squeeze
-from jarvis.brain.client import Reply
+from jarvis.brain.claude.wire import to_wire
 from jarvis.brain.history import Action, Conversation, replayable
+from jarvis.brain.mind import Reply
 from jarvis.brain.prompts import context_block
 
 HOUR = {"type": "ephemeral", "ttl": "1h"}
 TOOLS = [{"name": "system_info", "description": "x", "input_schema": {"type": "object"}}]
+WEB = [{"type": "web_search_20260318", "name": "web_search", "max_uses": 8}, {"type": "web_fetch_20260318", "name": "web_fetch", "max_uses": 8}]
 NOW = datetime(2026, 12, 24, 14, 32, 45, tzinfo=timezone(timedelta(hours=5, minutes=30)))
 CONTEXT = "<context>\nNow: Thursday 24 December 2026, 14:32 (UTC+05:30)\nInput: {}\n</context>"
 THINKING = {"type": "thinking", "thinking": "", "signature": "s"}
@@ -49,6 +51,10 @@ def conversation(plain: bool = False) -> Conversation:
     return Conversation(model="claude-opus-5-6", effort="medium", system="You are Jarvis.", tools=TOOLS, plain=plain)
 
 
+def sent(talk: Conversation) -> dict[str, Any]:
+    return to_wire(talk.to_request())
+
+
 def started(words: str = "Hello") -> Conversation:
     talk = conversation()
     talk.start_request(words, False, NOW)
@@ -61,7 +67,7 @@ def started(words: str = "Hello") -> Conversation:
 
 def test_b02_exactly_these_arguments() -> None:
     talk = started("  Hello, \n Jarvis ")
-    request = talk.to_request()
+    request = sent(talk)
     edits = request["context_management"]["edits"]
     assert squeeze(edits[0].pop("instructions")) == squeeze(compaction_text())
     assert request == {
@@ -72,7 +78,7 @@ def test_b02_exactly_these_arguments() -> None:
         "context_management": {"edits": [{"type": "compact_20260112", "trigger": {"type": "input_tokens", "value": 60000}}]},
         "cache_control": HOUR,
         "system": [{"type": "text", "text": "You are Jarvis.", "cache_control": HOUR}],
-        "tools": TOOLS,
+        "tools": [*TOOLS, *WEB],
         "messages": [{"role": "user", "content": [text(CONTEXT.format("typed")), text("  Hello, \n Jarvis ")]}],
     }
 
@@ -80,7 +86,7 @@ def test_b02_exactly_these_arguments() -> None:
 def test_b15_plain_mode_leaves_the_extras_out() -> None:
     talk = conversation(plain=True)
     talk.start_request("Hello", True, NOW)
-    assert talk.to_request() == {
+    assert sent(talk) == {
         "model": "claude-opus-5-6", "max_tokens": 64000, "output_config": {"effort": "medium"}, "cache_control": HOUR,
         "system": [{"type": "text", "text": "You are Jarvis.", "cache_control": HOUR}], "tools": TOOLS,
         "messages": [{"role": "user", "content": [text(CONTEXT.format("spoken")), text("Hello")]}]}
@@ -96,22 +102,22 @@ def test_the_context_block() -> None:
 
 def test_b10_the_container_is_sent_once_a_reply_has_carried_one() -> None:
     talk = started()
-    assert "container" not in talk.to_request()
+    assert "container" not in sent(talk)
     talk.add_reply(reply(text("a"), container="container_1"))
     talk.start_request("more", False, NOW)
-    assert talk.to_request()["container"] == "container_1"
+    assert sent(talk)["container"] == "container_1"
     talk.add_reply(reply(text("b")))
-    assert talk.to_request()["container"] == "container_1"
+    assert sent(talk)["container"] == "container_1"
     talk.add_reply(reply(text("c"), container="container_2"))
-    assert talk.to_request()["container"] == "container_2"
+    assert sent(talk)["container"] == "container_2"
 
 
 def test_b03_system_and_tools_stay_the_same_objects() -> None:
     talk = started()
-    first = copy.deepcopy(talk.to_request())
+    first = copy.deepcopy(sent(talk))
     talk.add_reply(reply(THINKING, call("a"), stop="tool_use"))
     talk.add_results([result("a")])
-    second = talk.to_request()
+    second = sent(talk)
     assert (second["system"], second["tools"]) == (first["system"], first["tools"])
     assert second["messages"][:1] == first["messages"]
 

@@ -20,6 +20,14 @@ QUERY = "This address takes the text below to that site."
 WHATSAPP = "WhatsApp gets this draft as soon as the page opens."
 GOOGLE_GETS = "Google gets this draft as soon as the page opens."
 
+# What the owner's own words are enough for. Everything else is asked about every time.
+ORDERS = {WHATSAPP: "draft", GOOGLE_GETS: "draft", QUERY: "address", NETWORK: "address", PORT: "address", LONG: "address"}
+
+
+def ruling(level: Level, reason: str = "") -> Ruling:
+    return Ruling(level, reason, ORDERS.get(reason, ""))
+
+
 TABLE = [
     ("https://www.bbc.co.uk/weather", ALLOW, ""),
     ("bbc.co.uk/weather", ALLOW, ""),
@@ -177,7 +185,7 @@ MAY_NOT = [
 
 @pytest.mark.parametrize("address, level, reason", TABLE + STEPS)
 def test_c01_every_address_and_step(address: str, level: Level, reason: str) -> None:
-    assert judge_url(address)[0] == Ruling(level, reason)
+    assert judge_url(address)[0] == ruling(level, reason)
 
 
 @pytest.mark.parametrize("host, path", MAY_CARRY)
@@ -187,7 +195,7 @@ def test_c01_pages_that_may_carry_a_query(host: str, path: str) -> None:
 
 @pytest.mark.parametrize("host, path", MAY_NOT)
 def test_c01_pages_that_may_not(host: str, path: str) -> None:
-    assert judge_url(f"https://{host}{path}?q=x")[0] == Ruling(ASK, QUERY)
+    assert judge_url(f"https://{host}{path}?q=x")[0] == ruling(ASK, QUERY)
 
 
 WA, MAIL = "https://wa.me/", "https://mail.google.com/mail/"
@@ -231,7 +239,7 @@ MORE_THAN_A_DRAFT = [
 @pytest.mark.parametrize("address, reason", FILLED_IN)
 def test_c01_a_draft_asks(address: str, reason: str) -> None:
     """5.2: its text reaches the other company as soon as the page opens."""
-    assert judge_url(address)[0] == Ruling(ASK, reason) and draft_in(address) is not None
+    assert judge_url(address)[0] == ruling(ASK, reason) and draft_in(address) is not None
 
 
 @pytest.mark.parametrize("address", NOTHING_IN_IT)
@@ -242,7 +250,7 @@ def test_c01_a_draft_without_a_word(address: str) -> None:
 @pytest.mark.parametrize("address", MORE_THAN_A_DRAFT)
 def test_c01_more_than_a_draft(address: str) -> None:
     """It never opens without a card, and never with the card of a draft, which would leave something out."""
-    assert judge_url(address)[0] == Ruling(ASK, QUERY) and draft_in(address) is None
+    assert judge_url(address)[0] == ruling(ASK, QUERY) and draft_in(address) is None
 
 
 @pytest.mark.parametrize("address, tidied", [
@@ -264,7 +272,7 @@ def test_c01_the_tidied_address(address: str, tidied: str) -> None:
     ("https://user@example..com/", BLOCK, USER_NAME),
 ])
 def test_c01_the_first_reason_is_shown(address: str, level: Level, reason: str) -> None:
-    assert judge_url(address)[0] == Ruling(level, reason)
+    assert judge_url(address)[0] == ruling(level, reason)
 
 
 @pytest.mark.parametrize("address", [
@@ -313,9 +321,9 @@ def test_c01_white_space_at_the_ends_never_reaches_the_browser(address: str) -> 
 
 
 def test_strictest() -> None:
-    allow, ask, click, block = Ruling(ALLOW), Ruling(ASK, "a"), Ruling(Level.ASK_CLICK, "b"), Ruling(BLOCK, "c")
+    allow, ask, always, block = Ruling(ALLOW), Ruling(ASK, "a", "open"), Ruling(ASK, "b"), Ruling(BLOCK, "c")
     assert strictest(allow, ask) == ask
-    assert strictest(ask, click, Ruling(ASK, "z")) == click
-    assert strictest(click, block, ask, allow) == block
+    assert strictest(ask, always, Ruling(ASK, "z", "open")) == always
+    assert strictest(always, block, ask, allow) == block
     assert strictest(allow) == allow
-    assert (ALLOW, ASK, Level.ASK_CLICK, BLOCK) == (0, 1, 2, 3)
+    assert ALLOW < ASK < BLOCK

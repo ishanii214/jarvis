@@ -10,14 +10,20 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 from typing import Any, Literal
 
-from jarvis.store import SaveError, read_json, write_json
+from jarvis.store import SaveError, read_bytes, read_json, write_json
+from jarvis.tongues import TONGUES
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 LOWEST_THRESHOLD, HIGHEST_THRESHOLD = 0.1, 0.9
 LAST_SPEAKER = 108
 SERVICES = ("auto", "built-in")
-LANGUAGES = ("both", "en", "hi")
+# "auto" is whichever language is spoken, "both" is Hindi and English.
+LANGUAGES = ("auto", "both", *TONGUES)
+# What Jarvis notes down for itself. The owner has never seen these names.
+OWN_NOTES = ("model_before", "model_is_new")
 LONGEST_NAME = 40
+# A longer number in the name of a model is a date.
+LONGEST_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -32,7 +38,12 @@ class Settings:
     voice_id: str = ""
     voice_name: str = ""
     voice_model: str = "eleven_flash_v2_5"
-    languages: str = "both"
+    language: str = "auto"
+    keep_talks: bool = True
+    morning_briefing: bool = True
+    warnings: bool = True
+    model_before: str = ""
+    model_is_new: bool = False
 
 
 def _is_number(value: Any) -> bool:
@@ -43,8 +54,10 @@ def _fits(form: str) -> Callable[[Any], bool]:
     return lambda value: isinstance(value, str) and re.fullmatch(form, value) is not None
 
 
+MODEL = r"claude-[a-z0-9.-]+"
+
 ALLOWED: dict[str, Callable[[Any], bool]] = {
-    "model": _fits(r"claude-[a-z0-9.-]+"),
+    "model": _fits(MODEL),
     "effort": lambda value: value in EFFORTS,
     "wake_threshold": lambda value: _is_number(value) and LOWEST_THRESHOLD <= value <= HIGHEST_THRESHOLD,
     "voice_speaker": lambda value: type(value) is int and 0 <= value <= LAST_SPEAKER,
@@ -54,7 +67,12 @@ ALLOWED: dict[str, Callable[[Any], bool]] = {
     "voice_id": _fits(r"[A-Za-z0-9_-]{0,64}"),
     "voice_name": lambda value: isinstance(value, str) and len(value) <= LONGEST_NAME,
     "voice_model": _fits(r"[a-z0-9_.-]{1,64}"),
-    "languages": lambda value: value in LANGUAGES,
+    "language": lambda value: value in LANGUAGES,
+    "keep_talks": lambda value: isinstance(value, bool),
+    "morning_briefing": lambda value: isinstance(value, bool),
+    "warnings": lambda value: isinstance(value, bool),
+    "model_before": _fits(rf"({MODEL})?"),
+    "model_is_new": lambda value: isinstance(value, bool),
 }
 
 # Files that couldn't be opened at the start. Writing them now could undo what the owner has in them.
@@ -88,9 +106,10 @@ def check_values(given: dict[str, Any]) -> tuple[Settings, list[tuple[str, str]]
     for name, default in asdict(Settings()).items():
         value = given.get(name, default)
         if not ALLOWED[name](value):
-            shown = default if isinstance(default, str) else json.dumps(default)
-            instead = f"Jarvis uses {shown} instead." if shown else "Jarvis picks one itself."
-            notices.append((f"setting-{name}", rf"In data\settings.json, {name} isn't valid. {instead}"))
+            if name not in OWN_NOTES:
+                shown = default if isinstance(default, str) else json.dumps(default)
+                instead = f"Jarvis uses {shown} instead." if shown else "Jarvis picks one itself."
+                notices.append((f"setting-{name}", rf"In data\settings.json, {name} isn't valid. {instead}"))
             value = default
         values[name] = value
     return Settings(**values), notices
@@ -106,7 +125,7 @@ def save_values(path: Path, values: dict[str, Any]) -> None:
         return
     with _saving:
         try:
-            before = json.loads(path.read_text(encoding="utf-8-sig"))
+            before = json.loads(read_bytes(path).decode("utf-8-sig"))
             if not isinstance(before, dict):
                 raise ValueError
         except FileNotFoundError:
@@ -116,6 +135,13 @@ def save_values(path: Path, values: dict[str, Any]) -> None:
                 r"Your choice couldn't be saved, because data\settings.json can't be read right now."
             ) from None
         write_json(path, before | values)
+
+
+def model_name(model: str) -> str:
+    """What the owner reads: "claude-opus-5-6" is Opus 5.6. A date at the end says nothing to them."""
+    line, *rest = model.removeprefix("claude-").split("-")
+    numbers = [part for part in rest if part.isdigit() and len(part) <= LONGEST_VERSION]
+    return " ".join([line.capitalize(), ".".join(numbers)]).strip()
 
 
 def damaged_notice(what: str, new_name: str, instead: str) -> str:

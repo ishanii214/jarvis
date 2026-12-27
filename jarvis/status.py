@@ -20,6 +20,7 @@ FIRST_CPU_SECONDS = 0.2
 GIGABYTE = 1024**3
 NO_BATTERY = 128
 UNKNOWN = 255
+NO_IDEA = 0xFFFFFFFF
 ALL_PROCESSES = 5
 BUFFER_TOO_SMALL = 0xC0000004
 ROOM_FOR_NEW_ONES = 64 * 1024
@@ -78,6 +79,14 @@ def battery() -> tuple[int, bool] | None:
     if found.BatteryFlag & NO_BATTERY or found.BatteryLifePercent == UNKNOWN:
         return None
     return found.BatteryLifePercent, found.ACLineStatus == 1
+
+
+def battery_seconds() -> int | None:
+    """How long it will last, or None while Windows doesn't know."""
+    found = _PowerStatus()
+    if not ctypes.WinDLL("kernel32").GetSystemPowerStatus(ctypes.byref(found)) or found.BatteryLifeTime == NO_IDEA:
+        return None
+    return found.BatteryLifeTime
 
 
 def memory() -> tuple[float, float]:

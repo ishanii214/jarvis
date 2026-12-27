@@ -14,10 +14,11 @@ import pytest
 from bench import Bench, real_bench
 from fake_elevenlabs import the_voices
 from helpers import HINDI, PROGRAM, exact, put
-from hindi_lines import BESIDE_A_CARD, COUNTDOWN, DONE, ENGLISH, LINES, NOT_HEARD, NUMBERS, ONE_MOMENT, ONLY_ENGLISH, PROBLEMS, YES_OR_NO, hindi, in_words, nfc, questions
+from hindi_lines import BESIDE_A_CARD, COUNTDOWN, DONE, ENGLISH, LINES, LOOK_FIRST, NOT_HEARD, NUMBERS, ONE_MOMENT, ONLY_ENGLISH, PROBLEMS, YES_OR_NO, hindi, in_words, nfc, questions
 from jarvis.brain.problems import problem
 from jarvis.language import LastLanguage
 from jarvis.lines import Line, reminder_line, say_line, spoken_reminder, when_due
+from jarvis.safety.approvals import make_card
 from jarvis.safety.levels import Level
 from jarvis.safety.secrets import looks_secret
 from jarvis.settings import Settings, load_settings
@@ -42,7 +43,8 @@ def ends_of(line: str) -> list[str]:
 
 @pytest.mark.parametrize("line", questions())
 def test_k03_no_question_answers_itself(line: str) -> None:
-    may_say_no = any(name in line for name in ("नहीं फ़ोल्डर", "नहीं नाम", "stop"))         # what a folder or a skill is called; a no does no harm
+    # What a folder, a skill, a page, a file or an app is called; a no does no harm
+    may_say_no = any(name in line for name in ("नहीं फ़ोल्डर", "नहीं नाम", "नहीं कहीं", "नहीं से", "नहीं में", "stop"))
     for heard in ends_of(line):
         assert not is_stop(heard) and yes_or_no(heard) in (("unclear", "no") if may_say_no else ("unclear",)), heard
 
@@ -354,6 +356,13 @@ CARDS: list[tuple[str, dict[str, Any], str]] = [
     ("power", {"action": "sleep", "minutes": 1}, hindi("`power` in", 2, n=1)),
     ("start_with_windows", {"on": True}, hindi("`start_with_windows`")), ("look_at_screen", {}, hindi("`look_at_screen`", 0)), ("read_clipboard", {}, hindi("`look_at_screen`", 1)),
     ("run_skill", {"name": "count_words", "inputs": [{"name": "text", "value": "one two"}]}, hindi("`run_skill`", name_with_spaces="count words")),
+    # These are asked about every time.
+    ("run_powershell", {"script": "x", "purpose": "x"}, hindi("`run_powershell`")), ("run_python", {"code": "import os", "purpose": "x"}, hindi("`run_powershell`")),
+    ("open_file", {"path": r"Downloads\setup.exe"}, hindi("`open_file`", 1, file_name="setup.exe")), ("open_file", {"path": "{page}"}, hindi("`open_file`", 0, file_name="page.html")),
+    ("write_file", {"path": r"Documents\run2.bat", "text": "x"}, hindi("`write_file`, what can run")),
+    ("rename_files", {"renames": [{"path": r"Documents\notes.txt", "new_name": "c.bat"}]}, hindi("`rename_files`", 3)),
+    ("delete_files", {"paths": [r"Documents\old"]}, hindi("`delete_files`", 2, folder_name="old")),
+    ("remember", {"fact": "The code of the door is on the back."}, hindi("`remember`")),
 ]
 
 
@@ -369,13 +378,10 @@ def test_k15_every_card_has_its_hindi_question(real: Bench, tmp_path: Path, tool
     assert card.spoken.endswith("?") and all(part.isascii() or part in line for part in card.spoken.split())
 
 
-def test_k15_a_card_that_needs_a_click_has_no_question(real: Bench) -> None:
-    """The owner has to look at it, and hears another line."""
-    furnish(real)
-    for tool, args in (("run_powershell", {"script": "x", "purpose": "x"}), ("run_python", {"code": "x", "purpose": "x"}), ("open_file", {"path": r"Downloads\setup.exe"}),
-                       ("delete_files", {"paths": [r"Documents\old"]})):
-        card = real.card(tool, **args)
-        assert card and (card.level, card.spoken, card.spoken_hindi) == (Level.ASK_CLICK, "", ""), tool
+def test_k15_a_card_without_a_question_of_its_own() -> None:
+    """The owner is asked to look first, so that no card is silent."""
+    card = make_card(tool="x", level=Level.ASK, title="?", rows=(), yes="Yes")
+    assert (card.spoken_hindi, card.spoken) == (LOOK_FIRST, ENGLISH[LOOK_FIRST])
 
 
 @pytest.mark.parametrize("code", SPEC_PROBLEMS)
@@ -386,7 +392,7 @@ def test_k15_every_problem(code: str) -> None:
 
 
 def test_k15_the_document_has_them_all() -> None:
-    assert set(PROBLEMS) == set(SPEC_PROBLEMS) and len(LINES) == 23
+    assert set(PROBLEMS) == set(SPEC_PROBLEMS) and len(LINES) == 29
 
 
 @pytest.mark.parametrize("line, english", ENGLISH.items())
@@ -468,15 +474,15 @@ def test_k16_a_late_reminder_is_read_with_words() -> None:
 def test_k17_the_setting(tmp_path: Path) -> None:
     file = tmp_path / "settings.json"
     settings, notices = load_settings(file)
-    assert settings == Settings() and settings.languages == "both" and notices == [] and json.loads(file.read_text(encoding="utf-8"))["languages"] == "both"
-    for languages in ("both", "en", "hi"):
-        file.write_text(json.dumps({"languages": languages}))
-        assert load_settings(file) == (Settings(languages=languages), [])
+    assert settings == Settings() and settings.language == "auto" and notices == [] and json.loads(file.read_text(encoding="utf-8"))["language"] == "auto"
+    for language in ("auto", "both", "en", "hi", "pa", "ko"):
+        file.write_text(json.dumps({"language": language}))
+        assert load_settings(file) == (Settings(language=language), [])
     for wrong in ("xx", "EN", "", None, ["hi"], {}, True, 1, "hi,en"):
-        file.write_text(json.dumps({"languages": wrong}))
+        file.write_text(json.dumps({"language": wrong}))
         settings, [(_, text)] = load_settings(file)
-        assert settings.languages == "both" and text == "In data\\settings.json, languages isn't valid. Jarvis uses both instead.", wrong
-        assert json.loads(file.read_text()) == {"languages": wrong}, "the file stays as it is"
+        assert settings.language == "auto" and text == "In data\\settings.json, language isn't valid. Jarvis uses auto instead.", wrong
+        assert json.loads(file.read_text()) == {"language": wrong}, "the file stays as it is"
 
 
 SECRET = [
@@ -550,7 +556,7 @@ def test_k17_fonts() -> None:
     """In every list of names, the font for Hindi stands before the last, general one."""
     css = (PROGRAM / "jarvis" / "ui" / "page.css").read_text(encoding="utf-8")
     lists = re.findall(r"[^:;{}]*,\s*(?:sans-serif|serif|monospace|system-ui)\s*(?=[;}])", css)
-    assert len(lists) == 3, lists
+    assert len(lists) == 4, lists
     for names in lists:
         *_, hindi_font, general = [name.strip() for name in names.split(",")]
         assert hindi_font == '"Nirmala UI"' and '"' not in general, names
@@ -558,14 +564,14 @@ def test_k17_fonts() -> None:
 
 def test_k17_the_version() -> None:
     import jarvis
-    assert jarvis.__version__ == "1.2.0"
+    assert jarvis.__version__ == "2.0.0"
 
 
 def test_section_12_the_readme() -> None:
     readme = (PROGRAM / "README.md").read_text(encoding="utf-8")
     block = HINDI.split("```markdown\n", 1)[1].split("\n```", 1)[0]
     assert readme.count(block) == 1 and readme.count("## Hindi and Hinglish") == 1
-    assert "What Jarvis listens for: `both`, `en` or `hi`. Choose one if it often takes one language for the other." in readme
+    assert "What Jarvis listens for: `auto` is any language, `both` is Hindi and English, `en` only English." in readme
     headings = re.findall(r"^## (.+)$", readme, re.M)
     assert "ElevenLabs" in headings[headings.index("Hindi and Hinglish") - 1]
 

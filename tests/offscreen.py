@@ -41,7 +41,7 @@ def main(folder: str) -> None:
     user = ctypes.WinDLL("user32")
     user.GetForegroundWindow.restype = wintypes.HWND
     title = f"Jarvis test {os.getpid()}"
-    window = webview.create_window(title, html=build_page(), js_api=Api(), width=1120, height=740, x=-6000, y=100, focus=False, background_color="#060B12")
+    window = webview.create_window(title, html=build_page("blue"), js_api=Api(), width=1120, height=740, x=-6000, y=100, focus=False, background_color="#060B12")
 
     def work() -> None:
         window.events.loaded.wait(60)
