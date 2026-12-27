@@ -14,6 +14,7 @@ import ctypes
 import importlib.machinery
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -23,6 +24,14 @@ SW_SHOWMINNOACTIVE = 7
 WITHOUT = os.environ.get("TRIAL_WITHOUT", "").split(",")
 # Where the libraries are, and where the code is. A copy of Jarvis may use the libraries of another.
 FOLDERS = {os.path.dirname(folder).lower() + os.sep for folder in (sys.prefix, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}
+
+
+def open_devtools():
+    """WebView2 leaves the variable with its switches unread in a process that runs as an administrator, as on the machines of GitHub. pywebview gives it the port
+    in another way, which always counts."""
+    port = re.search(r"--remote-debugging-port=(\d+)", os.environ.get("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS", ""))
+    if port:
+        sys.modules["webview"].settings["REMOTE_DEBUGGING_PORT"] = int(port[1])
 
 
 def stay_behind(winforms):
@@ -55,6 +64,7 @@ class Finder:
             load(module)
             if name != "anthropic":
                 stay_behind(module)
+                open_devtools()
 
         spec.loader.exec_module = exec_module
         return spec

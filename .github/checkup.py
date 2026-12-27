@@ -93,7 +93,7 @@ def start(out: Path) -> int:
     for port, hidden in ((9333, "1"), (9334, "0")):
         root = out.resolve() / f"start-{port}"
         root.mkdir(parents=True, exist_ok=True)
-        env = {**os.environ, "JARVIS_DRY_RUN": "1", "JARVIS_HIDDEN": hidden, "JARVIS_DATA_DIR": str(root), "JARVIS_BASE_URL": "http://127.0.0.1:9",
+        env = {**os.environ, "JARVIS_DRY_RUN": "1", "JARVIS_HIDDEN": hidden, "JARVIS_DATA_DIR": str(root), "JARVIS_BASE_URL": "http://127.0.0.1:9", "PYTHONPATH": str(TESTS / "quiet"),
                "JARVIS_AUDIO_IN": str(root / "in.wav"), "JARVIS_AUDIO_OUT": str(root / "out.wav"),
                "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
         began, page = time.monotonic(), ""

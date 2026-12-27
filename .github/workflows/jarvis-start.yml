@@ -45,3 +45,20 @@ jobs:
       - name: Start Jarvis
         shell: bash
         run: design/hud/.venv/Scripts/python.exe .github/checkup.py start "$RUNNER_TEMP/results"
+      - name: Which network cards are counted
+        if: always()
+        shell: bash
+        working-directory: design/hud
+        run: |
+          .venv/Scripts/python.exe - <<'EOF'
+          import ctypes, psutil
+          from ctypes import wintypes
+          from jarvis.desk import gauges as g
+          print("psutil", {n: (c.bytes_recv, c.bytes_sent) for n, c in psutil.net_io_counters(pernic=True).items()}, "mine", g._traffic())
+          t = ctypes.c_void_p(); g._ip.GetIfTable2(ctypes.byref(t))
+          n = wintypes.ULONG.from_address(t.value).value
+          for c in (g._Card * n).from_address(t.value + ctypes.alignment(g._Card)):
+              names = bytes(c.names)
+              if c.received or c.sent:
+                  print("card", c.kind, hex(c.flags), list(c.media), c.received, c.sent, names[28:542].decode("utf-16-le").split("\0")[0], "|", names[542:1056].decode("utf-16-le").split("\0")[0])
+          EOF
