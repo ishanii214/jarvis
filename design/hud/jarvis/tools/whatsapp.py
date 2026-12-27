@@ -22,10 +22,18 @@ from jarvis.media import EDITED
 from jarvis.safety.approvals import Block, make_card
 from jarvis.safety.files import judge_open, judge_read, resolve
 from jarvis.safety.levels import ALLOWED, Level, Ruling, strictest
-from jarvis.safety.orders import is_dictated
+from jarvis.safety.orders import is_dictated, is_handed_on
 from jarvis.safety.untrusted import untrusted
 from jarvis.tools.paths import check_again, must_be_file, must_exist, not_blocked, shown, size_text
-from jarvis.whatsapp.names import BEHIND_THE_NAME, as_number, is_run, number_as_said, tokens
+from jarvis.whatsapp.fetched import File
+from jarvis.whatsapp.names import (
+    BEHIND_THE_NAME,
+    as_number,
+    is_run,
+    number_as_said,
+    part_that_was_said,
+    tokens,
+)
 from jarvis.whatsapp.page import NoSuchNumber, NotFound
 from jarvis.whatsapp.work import at_work, find, open_found, open_number_again
 
@@ -231,9 +239,16 @@ def _send(s: Services, to: str, text: str, file: str) -> str:
 def _judge(s: Services, name: str, what: str, said_as: Sequence[str], text: str, target: Target | None) -> Ruling:
     """What the owner has said themselves goes to somebody that they name themselves, once for each time that they say
     so. All else needs their yes. said_as: how they have called who gets it."""
+    texts = [text] if text else []
+    if target and (origin := s.fetched.origin(target.path)):
+
+        def is_order(said: Sequence[str]) -> bool:
+            return is_handed_on(origin.kind, texts, said_as, origin.chat == name, said)
+
+        if is_order(s.said()):
+            return ALLOWED if is_order(s.outbox.since(name, what, s.said(), s.token)) else AGAIN
     # Jarvis has written "(edited)" there.
     names = [*said_as, *([EDITED.sub("", target.path.stem)] if target else [])]
-    texts = [text] if text else []
     if not said_as or not is_dictated(texts, names, s.said()):
         return NOT_ORDERED
     return ALLOWED if is_dictated(texts, names, s.outbox.since(name, what, s.said(), s.token)) else AGAIN
@@ -353,6 +368,10 @@ def _get_file(s: Services, chat: str, kind: str, which: str, sender: str, show: 
                 what = "file" if kind == "any" else kind
                 raise ToolFailed(NO_FILE.format(kind=what, name=sender or name))
             files = [_save(s, there, message, folder, name) for message in wanted]
+            said = s.said()
+            is_ordered = bool(number_as_said(digits, said) if digits else part_that_was_said(chat, said))
+            origins = [File(file, message.kind, name) for file, message in zip(files, wanted, strict=True)]
+            s.fetched.note(origins, is_ordered)
             there.leave_search()
         except NoSuchNumber as nobody:
             raise ToolFailed(NO_NUMBER.format(digits=digits)) from nobody

@@ -124,6 +124,7 @@ def tools(s: Services) -> list[Any]:
         texts: list[Text] = [],
         fade: Literal["no", "in", "out", "both"] = "no",
         make: Literal["video", "mp3", "gif", "picture"] = "video",
+        send_next: bool = False,
     ) -> str:
         """Change a video or a sound file on this PC: cut, join, speed, sound, music, shape, text and more, all in one call. The original stays as it is. The result is a new file beside it, which opens by itself.
 
@@ -145,6 +146,7 @@ def tools(s: Services) -> list[Any]:
             texts: What is written on it, in any language. start and end are times of the finished video; empty is from its beginning and to its end.
             fade: In from black, out to black, or both, and the sound with it.
             make: mp3 is only the sound, gif a short moving picture, picture a still of the moment in keep.
+            send_next: true if the owner wants the new file sent or used right away. Then this waits until it is ready, however long it takes. For WhatsApp also give size whatsapp.
         """
         wishes = Wishes(
             make=make,
@@ -159,7 +161,7 @@ def tools(s: Services) -> list[Any]:
             texts=tuple(_written(text) for text in texts if text["text"].strip()),
             fade=fade,
         )
-        return _edit_video(s, file, keep, remove, join, music, backwards, wishes)
+        return _edit_video(s, file, keep, remove, join, music, backwards, wishes, send_next)
 
     @tool
     def edit_picture(
@@ -233,6 +235,7 @@ def _edit_video(
     music: str,
     backwards: bool,
     wishes: Wishes,
+    is_needed: bool,
 ) -> str:
     if not SLOWEST <= wishes.speed <= FASTEST:
         raise ToolFailed(SPEED)
@@ -257,7 +260,7 @@ def _edit_video(
     if parts == [Part(first, 0.0, first.seconds)] and not backwards and wishes == Wishes():
         raise ToolFailed(NOTHING_TO_DO)
     s.has_acted.set()
-    made = s.studio.make(lambda token: _made(replace(s, token=token), parts, backwards, wishes), s.token)
+    made = s.studio.make(lambda token: _made(replace(s, token=token), parts, backwards, wishes), s.token, is_needed)
     return made or GOES_ON
 
 

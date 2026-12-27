@@ -273,6 +273,17 @@ def test_a_long_one_goes_on_by_itself(monkeypatch: pytest.MonkeyPatch) -> None:
     assert told == [VIDEO_READY] and not studio.stop()
 
 
+def test_one_that_is_to_be_sent_is_waited_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("jarvis.media.studio.PATIENCE", 0.05)
+    told: list[Line] = []
+
+    def slow(token: CancelToken) -> str:
+        time.sleep(0.4)
+        return "ready"
+
+    assert Studio(told.append).make(slow, CancelToken(), is_needed=True) == "ready" and not told
+
+
 def test_one_that_goes_wrong_or_is_stopped_beside_the_conversation(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("jarvis.media.studio.PATIENCE", 0.05)
     told: list[Line] = []

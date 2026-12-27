@@ -17,6 +17,8 @@ if TYPE_CHECKING:
 
 # What comes next often needs the new video, such as sending it. So the conversation waits for it that long.
 PATIENCE = 60.0
+# When it is certain that the next step needs it
+LONG_PATIENCE = 1200.0
 
 
 @dataclass(eq=False)
@@ -38,8 +40,9 @@ class Studio:
         # Those that nobody waits for any more
         self._beside: list[_Job] = []
 
-    def make(self, work: Callable[[CancelToken], str], token: CancelToken) -> str | None:
+    def make(self, work: Callable[[CancelToken], str], token: CancelToken, is_needed: bool = False) -> str | None:
         """What work returns, or None when it takes long. Then it goes on, and the owner is told when it is ready.
+        is_needed: whether something is to be done with it right away, which is worth a longer wait.
 
         A stop ends it as long as it is waited for.
         """
@@ -47,7 +50,7 @@ class Studio:
         unregister = token.on_cancel(job.token.cancel)
         threading.Thread(target=self._run, args=(job, work), name="studio", daemon=True).start()
         try:
-            job.over.wait(PATIENCE)
+            job.over.wait(LONG_PATIENCE if is_needed else PATIENCE)
             with self._lock:
                 if not job.over.is_set():
                     self._beside.append(job)

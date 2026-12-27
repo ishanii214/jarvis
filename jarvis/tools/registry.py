@@ -46,6 +46,7 @@ from jarvis.tools import (
 )
 from jarvis.tools.paths import count, shown
 from jarvis.viewer import OwnersBrowser
+from jarvis.whatsapp.fetched import Fetched
 from jarvis.whatsapp.work import Outbox
 
 if TYPE_CHECKING:
@@ -176,6 +177,8 @@ class Services:
     studio: Studio = field(default_factory=Studio)
     # What has gone out on WhatsApp without a question.
     outbox: Outbox = field(default_factory=Outbox)
+    # What came from there last.
+    fetched: Fetched = field(default_factory=Fetched)
     # Set before something begins that may break off half-way. Each call has its own.
     has_acted: threading.Event = field(default_factory=threading.Event)
 

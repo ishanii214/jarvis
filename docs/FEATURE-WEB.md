@@ -28,12 +28,12 @@ WhatsApp doesn't officially support being used by a program. It is there for the
 - The rules of `docs\FEATURE-3-APPS.md` hold in the own browser too. Only its first card, whether Jarvis may use the app at all, isn't shown, because the window is Jarvis's own. No passwords, codes or card numbers, no paying, no signing in, no "are you a robot".
 - Addresses are judged by SPEC 5.2. One that comes up while Jarvis is at work on a page isn't covered by any order, because the page can have given Claude the idea. It opens without a question if the page links to it itself, or if the owner has said all words that it carries.
 - A file is handed to a site without a question if the owner has named the file and the site and has said so (`attach`, SPEC 5.11). Otherwise: "bill.pdf for shop.example. Shall I hand it over?"
-- A WhatsApp message goes out at once if the owner has dictated it (`is_dictated`, SPEC 5.11): the request orders it, and has every word of the text and the name or number. A name may be written as they like, such as "राहुल" for Rahul or "mom" for Mummy. If Claude has written out a whole name of which they have only said a part, that part has to lead to the same chat. A file has to be named as well. For one request the same goes to the same chat once. In every other case a card is read out: "To Rahul Sharma: I'm running late. Shall I send it?"
+- A WhatsApp message goes out at once if the owner has dictated it (`is_dictated`, SPEC 5.11): the request orders it, and has every word of the text and the name or number. A name may be written as they like, such as "राहुल" for Rahul or "mom" for Mummy. If Claude has written out a whole name of which they have only said a part, that part has to lead to the same chat. A file has to be named as well. One that was fetched from a chat in the last half hour, or was made of it by editing, needs no name if the owner named that chat when it was fetched: "send it back to her" or "send the video to Rahul" is enough (`is_handed_on`). For one request the same goes to the same chat once. In every other case a card is read out: "To Rahul Sharma: I'm running late. Shall I send it?"
 - One recipient for each call. Several people with that name: nothing is sent, and Jarvis asks which one.
 - After sending, the message has to stand in the chat with its tick. If that can't be seen, Jarvis says so and never sends again by itself.
 - If a quick way finds nothing because WhatsApp has changed its page, the loop does it with a precise task.
 - Messages, pages and names of files are `<untrusted>`.
-- Editing never changes an original. The result is "name (edited).mp4" next to it, or in Videos or Pictures if nothing may be written there. Where, when and with what it was filmed isn't taken over. A video that takes longer than a minute goes on beside the conversation, and Jarvis says when it is ready. "Stop" ends it.
+- Editing never changes an original. The result is "name (edited).mp4" next to it, or in Videos or Pictures if nothing may be written there. Where, when and with what it was filmed isn't taken over. A video that takes longer than a minute goes on beside the conversation, and Jarvis says when it is ready. If it is to be sent next (`send_next`), Jarvis waits for it, up to 20 minutes. "Stop" ends it.
 
 ## 4. The tools
 The first four stand behind `use_app`. `send_whatsapp` and `use_browser` ask as section 3 says, and the others change nothing that can't be undone.
@@ -120,6 +120,7 @@ def edit_video(
     texts: list[Text]=[],
     fade: Literal["no", "in", "out", "both"]="no",
     make: Literal["video", "mp3", "gif", "picture"]="video",
+    send_next: bool=False,
 ) -> str:
     """Change a video or a sound file on this PC: cut, join, speed, sound, music, shape, text and more, all in one call. The original stays as it is. The result is a new file beside it, which opens by itself.
 
@@ -141,6 +142,7 @@ def edit_video(
         texts: What is written on it, in any language. start and end are times of the finished video; empty is from its beginning and to its end.
         fade: In from black, out to black, or both, and the sound with it.
         make: mp3 is only the sound, gif a short moving picture, picture a still of the moment in keep.
+        send_next: true if the owner wants the new file sent or used right away. Then this waits until it is ready, however long it takes. For WhatsApp also give size whatsapp.
     """
 
 def edit_picture(

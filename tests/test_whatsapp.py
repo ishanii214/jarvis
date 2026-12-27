@@ -347,6 +347,28 @@ def test_fetching_what_somebody_sent(chats: WhatsAppBench, scene: dict[str, Any]
     assert len([call for call in chats.bench.pc.calls if call[0] == "open_path"]) == 1 and not chats.cards
 
 
+@pytest.mark.parametrize(("said", "to", "goes_to"), [
+    ("Download the video Priya sent, cut the first ten seconds and send it back to her", "Priya", "Priya"),
+    ("Download the video Priya sent, cut the first ten seconds and send it to Aakash", "Aakash", "Aakash Gupta"),
+])
+def test_fetched_changed_and_sent_on_in_one_go(chats: WhatsAppBench, said: str, to: str, goes_to: str) -> None:
+    chats.bench.owner_said = [said]
+    chats.bench.text("get_whatsapp_file", chat="Priya", kind="video", show=False)
+    [video] = (chats.bench.paths.downloads / "WhatsApp").iterdir()
+    edited = video.with_name(f"{video.stem} (edited).mp4")      # as edit_video names it
+    edited.write_bytes(b"cut" * 100)
+    chats.bench.text("send_whatsapp", to=to, file=str(edited))
+    assert not chats.cards and [(one["chat"], one["file"], one["size"]) for one in chats.sent] == [(goes_to, edited.name, 300)]
+
+
+def test_a_fetched_file_goes_to_nobody_else_without_a_question(chats: WhatsAppBench) -> None:
+    chats.bench.owner_said, chats.bench.answer = ["Download the video Priya sent and send it back to her"], "no"
+    chats.bench.text("get_whatsapp_file", chat="Priya", kind="video", show=False)
+    [video] = (chats.bench.paths.downloads / "WhatsApp").iterdir()
+    assert chats.bench.run("send_whatsapp", to="Aakash", file=str(video)).status == "declined"
+    assert len(chats.cards) == 1 and not chats.sent
+
+
 def test_everything_of_today(chats: WhatsAppBench) -> None:
     chats.bench.text("get_whatsapp_file", chat="Priya", kind="any", which="today")
     folder = chats.bench.paths.downloads / "WhatsApp"

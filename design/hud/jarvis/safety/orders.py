@@ -207,6 +207,31 @@ SAYS_LITTLE = {
     "ka", "ki", "ke", "ko", "mein", "se", "ye", "yeh", "wo", "woh",
 }  # fmt: skip
 
+# Handing on a file that was fetched from a chat: "send it back to her". In English the person comes behind the verb, in
+# Hindi in front of it.
+HANDS_ON = {"send", "resend", "forward", "share"}
+HANDS_ON_HINDI = {"bhejo", "bhej", "bhejna", "bhejdo", "भेजो", "भेज", "भेजना", "भेजें"}
+# "Priya ne video bhej diya hai" only tells what she has done.
+IS_DONE = {"diya", "di", "diye", "raha", "rahi", "rahe", "chuka", "chuki", "दिया", "दी", "दिए", "रहा", "रही", "रहे", "चुका", "चुकी"}
+WHOSE = {"ne", "ka", "ki", "ke", "ने", "का", "की", "के"}
+BACK = {"back", "wapas", "vapas", "wapis", "वापस", "वापिस"}
+TO_THEM = {
+    ("to", "her"), ("to", "him"), ("to", "them"), ("send", "her"), ("send", "him"), ("usko", "bhej"), ("unko", "bhej"),
+    ("use", "bhej"), ("unhe", "bhej"), ("उसको", "भेज"), ("उसे", "भेज"), ("उनको", "भेज"), ("उन्हें", "भेज"),
+}  # fmt: skip
+POINTS_AT_FILE = {
+    "it", "this", "that", "edited", "file", "ye", "yeh", "ise", "isko", "isse", "use", "usko", "edit", "यह", "ये", "इसे", "इसको", "उसे", "फाइल", "फ़ाइल",
+}  # fmt: skip
+FILE_KINDS = {
+    "video": {"video", "clip", "reel", "वीडियो", "विडियो", "क्लिप"},
+    "photo": {"photo", "picture", "pic", "image", "foto", "tasveer", "फोटो", "फ़ोटो", "तस्वीर"},
+    "document": {"document", "pdf", "doc", "डॉक्यूमेंट", "पीडीएफ"},
+    "voice message": {"voice", "audio", "recording", "वॉइस", "ऑडियो"},
+}
+# With one of these, something is to be written, and the file isn't what is sent.
+IS_WRITTEN = {"message", "msg", "text", "reply", "sms", "मैसेज", "संदेश", "रिप्लाई"}
+FILLS = {"to", "on", "whatsapp", "please", "ko", "do", "dena", "karo", "pe", "par", "को", "दो", "देना", "करो", "पर"}
+
 
 def is_ordered(kind: str, said: Sequence[str], is_alone: bool = False) -> bool:
     """said: the owner's request, and in front of it those whose questions it answers. An empty one stands for a request
@@ -235,6 +260,65 @@ def is_dictated(texts: Sequence[str], names: Sequence[str], said: Sequence[str])
         and all(map(_is_whole, requests))
         and _has_order("send", requests)
     )
+
+
+def is_handed_on(kind: str, texts: Sequence[str], names: Sequence[str], is_sender: bool, said: Sequence[str]) -> bool:
+    """Whether the owner has ordered that a file which was fetched from a chat goes to this person. Nobody says the name
+    of such a file, which is made of a name and a time, but "send it back to her".
+
+    kind: what the file is. texts: what is written under it. names: how they have called the one who gets it.
+    is_sender: whether that is the one it came from, so that "back" means them.
+    """
+    requests = that_count([_with_gaps(request, texts) for request in said])
+    return (
+        all(is_in_their_words(text, said) for text in texts)
+        and all(map(_is_whole, requests))
+        and any(
+            _hands_on(_words(clause), kind, names, is_sender)
+            for request in requests
+            for clause in _clauses_of(request, with_questions=False)
+        )
+    )
+
+
+def _hands_on(words: list[str], kind: str, names: Sequence[str], is_sender: bool) -> bool:
+    """Whether this clause says that the file is sent, and to them."""
+    if not IS_WRITTEN.isdisjoint(words):
+        return False
+    others = set().union(*(called for one, called in FILE_KINDS.items() if one != kind))
+    points = POINTS_AT_FILE | BACK | FILE_KINDS[kind]
+    if not others.isdisjoint(words) and FILE_KINDS[kind].isdisjoint(words):
+        return False
+    for at, word in enumerate(words):
+        if word in HANDS_ON:
+            beside = words[at + 1 :]
+        elif word in HANDS_ON_HINDI and (at + 1 == len(words) or words[at + 1] not in IS_DONE):
+            beside = words[:at]
+        else:
+            continue
+        called = [name for name in map(_telling_words, names) if name and _stand_as_receiver(name, beside)]
+        is_back = is_sender and (not BACK.isdisjoint(words) or not TO_THEM.isdisjoint(pairwise(words)))
+        if not called and not (is_back and not _is_somebody_else(words, beside)):
+            continue
+        left = set(words) - {word} - FILLS - set().union(*called)
+        if not points.isdisjoint(words) or not left:
+            return True
+    return False
+
+
+def _stand_as_receiver(name: set[str], words: list[str]) -> bool:
+    """In "Priya ne jo video bheja" and "Priya ka video" she is the one it came from."""
+    places = [at for at, word in enumerate(words) if word in name]
+    receives = {words[at] for at in places if at + 1 == len(words) or words[at + 1] not in WHOSE}
+    return name <= receives
+
+
+def _is_somebody_else(words: list[str], beside: list[str]) -> bool:
+    """Whether "back" is said, but a person is named: "send it back to Rahul"."""
+    if any(one == "ko" or one == "को" for one in beside):
+        return beside[[one in ("ko", "को") for one in beside].index(True) - 1] not in {"us", "un", "उस", "उन"}
+    behind = [beside[at + 1] for at, one in enumerate(beside[:-1]) if one == "to"]
+    return any(one not in {"her", "him", "them"} for one in behind)
 
 
 def is_named(thing: str, said: Sequence[str]) -> bool:
