@@ -97,6 +97,8 @@ class Small:
             if name.endswith(".py"):
                 file = self.packages / name
                 file.write_text(file.read_text(encoding="utf-8").replace("as packed", "from disk"), encoding="utf-8", newline="\n")
+                # Python takes a file for unchanged that has the same size and was written within the same second.
+                os.utime(file, (INSTALLED, INSTALLED))
 
     def values(self, code: str = "") -> list[Any]:
         """Whether the pack is used, and the values of the modules."""
