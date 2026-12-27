@@ -976,6 +976,7 @@ def test_e09_its_own_name(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyP
     monkeypatch.setattr(openwakeword.model, "Model", lambda *a, **k: SimpleNamespace(predict=lambda frame: {"hey_jarvis": score[0]}))
     j = talk().ready()
     mark = j.send(f"say {sentence}")
+    j.events.until("state", mark, 20, state="speaking")
     wait_until(lambda: len(output(j)) > 0, 20, "the beginning of the sentence")
     score[0] = 0.9
     wait_until(lambda: j.events.find("state", mark, state="listening") is not None or j.state != "speaking", 10)
