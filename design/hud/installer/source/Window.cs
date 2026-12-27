@@ -27,6 +27,8 @@ namespace JarvisSetup
     /// <summary>One window whose page changes: what will happen, what is happening, what has happened. The pages are those of FEATURE-7-INSTALL.md, sections 4 and 5.</summary>
     sealed class SetupWindow : Form
     {
+        const int WideAt100 = 660, HighAt100 = 520;
+
         readonly Work _work;
         readonly Wishes _wishes;
         readonly float _k;
@@ -51,7 +53,7 @@ namespace JarvisSetup
             _wishes = wishes;
             _wanted = wanted;
             using (Graphics screen = Graphics.FromHwnd(IntPtr.Zero))
-                _k = wishes.Percent > 0 ? wishes.Percent / 100f : screen.DpiX / 96f;
+                _k = Math.Min(wishes.Percent > 0 ? wishes.Percent / 100f : screen.DpiX / 96f, MostThatFits(screen.DpiX / 96f));
             _plain = new Font("Segoe UI", 15 * _k, GraphicsUnit.Pixel);
             _small = new Font("Segoe UI", 13 * _k, GraphicsUnit.Pixel);
             _large = new Font("Segoe UI Semibold", 25 * _k, GraphicsUnit.Pixel);
@@ -64,7 +66,7 @@ namespace JarvisSetup
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(Px(660), Px(520));
+            ClientSize = new Size(Px(WideAt100), Px(HighAt100));
             _work.Progress = delegate(Report report) { _report = report; };
             _work.AskToClose = delegate(bool isAgain)
             {
@@ -73,6 +75,14 @@ namespace JarvisSetup
             };
             _timer.Tick += delegate { EveryMoment(); };
             _timer.Start();
+        }
+
+        /// <summary>The largest scale at which the whole window is on the screen. On a small screen with large letters, Windows would cut off the bottom of it, and with that the buttons.</summary>
+        static float MostThatFits(float scaleOfWindows)
+        {
+            Size room = Screen.PrimaryScreen.WorkingArea.Size;
+            float most = Math.Min((room.Width - 20 * scaleOfWindows) / WideAt100, (room.Height - 48 * scaleOfWindows) / HighAt100);       // less the frame and the title
+            return Math.Max(most, 0.75f);
         }
 
         int Px(double at100)

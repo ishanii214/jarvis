@@ -32,6 +32,7 @@ MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
 ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
 # Tests that fail here for a reason that has been looked into and isn't Jarvis. The report still names them, but doesn't count them.
 KNOWN_HERE = {
+    "test_setup::test_without_a_window[J4]": "it wants a user who is no administrator, and here everything runs as one",
     "test_desk_look::test_the_traffic_is_the_one_that_psutil_counts": "a machine of Azure has two network cards for the same traffic, and psutil lists only one",
 }
 CHECK_LINE = re.compile(r"(OK|PROBLEM|NOT CHECKED)\s+(.{20})(.*)")
@@ -154,7 +155,7 @@ def run_tests(number: int, of: int, out: Path) -> int:
         for test, part in failures(out / f"{file.stem}.xml"):
             print(f"    FAILED {test}: {first_line(part)}", flush=True)
             for line in (part.text or "").strip().splitlines()[-LINES_IN_LOG:]:
-                print(f"        {line[:300]}", flush=True)
+                print("        " + (line if len(line) < 500 else f"{line[:300]} ... {line[-190:]}"), flush=True)
     return 0
 
 
