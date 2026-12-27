@@ -123,7 +123,20 @@ class Parts:
         self.wake = SimpleNamespace(predict=self._score)
         self.vad = SimpleNamespace(predict=self._speech, reset_states=self._reset)
         self.whisper = SimpleNamespace(transcribe=self._transcribe)
+        # Whether Whisper finds a call over Jarvis's own voice, one answer after the other. None: Whisper can't be asked.
+        self.is_call: Callable[[np.ndarray], bool] | None = None
+        self.calls: deque[bool] = deque()
+        self.looks: list[list[int]] = []
         self._ear = ear
+
+    def can_look(self, *calls: bool) -> None:
+        self.calls.extend(calls)
+        self.is_call = self._look
+
+    def _look(self, samples: np.ndarray) -> bool:
+        assert samples.dtype == np.int16
+        self.looks.append([int(x) for x in samples[::1280]])
+        return self.calls.popleft()
 
     def _score(self, frame: np.ndarray) -> dict[str, float]:
         self.wake_seen.append(int(frame[0]))
@@ -316,6 +329,67 @@ def test_e09_thresholds_while_jarvis_speaks(bench: Callable[..., Bench], thresho
     b.mouth.begin()
     b.hear(quiet(14), [Frame(0.9, score) for score in scores], quiet(1))
     assert (b.listening == "wake") is hit and (("hush",) in b.mouth.log) is hit
+
+
+@pytest.mark.parametrize("scores, calls, hit, looks", [
+    ([0.29], [], None, []),                                     # not even a little likely
+    ([0.31], [True], 3, [3]), ([0.11] * 4, [True], 5, [5]),     # half sure of the name: Whisper hears it after three frames
+    ([0.31], [False, True], 6, [3, 6]),                         # or only after six
+    ([0.99, 0.99], [False, False], None, [3, 6]),               # a piece of its own voice, although the scores are high
+    ([0.9] * 4, [False], 3, []),                                # sure without Whisper
+    ([0.31, *[0] * 7, 0.31], [False] * 4, None, [3, 6]),        # one doubt at a time
+    ([0.31, *[0] * 11, 0.31], [False, False, True], 15, [3, 6, 15]),
+])
+def test_e09_whisper_decides_while_jarvis_speaks(bench: Callable[..., Bench], scores: list[float], calls: list[bool], hit: int | None, looks: list[int]) -> None:
+    b = bench()
+    b.parts.can_look(*calls)
+    b.mouth.begin()
+    b.hear(quiet(30))
+    begin = len(b.ear.frames)
+    for n, score in enumerate([*scores, *[0.0] * 8]):
+        b.hear([Frame(0.9, score)])
+        assert (b.listening == "wake") is (hit is not None and n >= hit), n
+        if hit == n:
+            break
+    assert b.parts.looks == [list(range(begin + at - 24, begin + at + 1)) for at in looks], "always the last two seconds"
+    assert (("hush",) in b.mouth.log) is (hit is not None)
+
+
+@pytest.mark.parametrize("calls, more", [([True], 3), ([False, True], 6)])
+def test_e09_nothing_is_lost_by_the_look(bench: Callable[..., Bench], calls: list[bool], more: int) -> None:
+    """What the owner has said until Whisper has answered belongs to the recording."""
+    b = bench()
+    b.parts.can_look(*calls)
+    b.mouth.begin("Once upon a time.")
+    numbers = b.hear(quiet(30), [Frame(0.9, 0.35)], talk("open spotify now", more + 9), quiet(11))
+    wait_until(lambda: b.sent, 5)
+    first = numbers[30]
+    assert b.sent == ["open spotify now"] and b.parts.recorded[0][0] == first - 3
+
+
+@pytest.mark.parametrize("behind, command", [(0, True), (6, False)])
+def test_e09_what_jarvis_says_during_the_look_is_no_command(bench: Callable[..., Bench], behind: int, command: bool) -> None:
+    b = bench()
+    b.ear.is_behind = True
+
+    def look(samples: np.ndarray) -> bool:
+        b.ear.push(talk("and then", behind))
+        return True
+
+    b.parts.is_call = look
+    b.mouth.begin("Once upon a time.")
+    b.hear(quiet(30), [Frame(0.9, 0.35)], talk("jarvis", 3))
+    b.hear(talk("once more", 10 - behind), quiet(3))
+    wait_until(lambda: b.listening != "hearing", 5)
+    assert b.sent == [] and b.mouth.chimes == (0 if command else 1)
+
+
+def test_e09_its_own_name_is_no_call_for_whisper_either(bench: Callable[..., Bench]) -> None:
+    b = bench()
+    b.parts.can_look()
+    b.mouth.begin("I am Jarvis.")
+    b.hear(quiet(30), [Frame(0.9, 0.99)] * 4, quiet(8))
+    assert b.listening == "" and b.parts.looks == []
 
 
 def test_e09_one_score_is_enough_as_soon_as_it_is_silent(bench: Callable[..., Bench]) -> None:

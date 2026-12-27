@@ -140,7 +140,7 @@ def wake_model() -> Any:
 def listener(tape: Tape, threshold: float, states: list[str], **parts: Any) -> Any:
     """The engine with these models. It writes down what it does about listening."""
     from jarvis.voice.engine import Voice
-    models = SimpleNamespace(voice=object(), loading=False, failed=[], **parts)
+    models = SimpleNamespace(voice=object(), loading=False, failed=[], is_call=None, **parts)
     return Voice(microphone=tape, models=models, speaker=Mouth(), wake_threshold=threshold, send_text=lambda t: None, answer_card=lambda a, b: None,  # type: ignore[arg-type]
                  stop_everything=lambda: None, busy=lambda: False, emit=lambda e: None,
                  on_state=lambda part, value: states.append(value) if part == "listening" else None)
