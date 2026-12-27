@@ -507,9 +507,12 @@ class Ears:
 
 @pytest.fixture
 def with_eleven(talk: Callable[..., Talk], studio: Studio, eleven: FakeElevenLabs, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Talk, Ears]]:
+    from jarvis.voice.call import is_call
     whisper = NotAsked()
     j = talk(start=False, settings={"voice_id": "voice000000000000003", "voice_name": "Arthur"}, more={"JARVIS_ELEVENLABS_URL": eleven.url})
     monkeypatch.setattr("jarvis.voice.models.load_whisper", lambda folder: whisper)
+    # It may still be asked whether Jarvis was called while it was speaking.
+    monkeypatch.setattr("jarvis.voice.call.is_call", lambda _, sound, look=is_call: look(studio.whisper, sound))
     with open(j.paths.env_file, "a", encoding="utf-8") as file:
         file.write(f"ELEVENLABS_API_KEY={eleven.key}\n")
     j.app.start()
