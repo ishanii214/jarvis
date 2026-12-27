@@ -69,6 +69,8 @@ function changeLook(name) {
     takeLook(name);
   });
   // Without its picture, for example because the window has just been hidden, the change is made all the same.
+  // The same goes for one that the next change overtakes before it has begun.
+  change.ready.catch(() => {});
   change.finished.catch(() => {});
 }
 
