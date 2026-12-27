@@ -90,7 +90,8 @@ function code() {
   canvas.getContext("2d").fillRect(20, 20, 180, 180);
   app.replaceChildren(h("div", {class: "start"}, h("h1", {}, "Steps to log in"), h("ol", {}, h("li", {}, "Open WhatsApp on your phone"), h("li", {}, "Tap Linked devices")), holder, h("a", {href: "#"}, "Log in with phone number")));
   if (scene.codeEnds) later(() => { holder.append(h("button", {onclick: () => { keep({codeEnds: 0, renewed: true}); code(); }}, icon("refresh-large"), "Click to reload QR code")); }, scene.codeEnds);
-  if (scene.scannedAfter) later(() => { keep({signedIn: true}); start(); }, scene.scannedAfter);
+  // A renewed code comes through here again, but nobody signs in twice: that would draw everything anew under a message being sent.
+  if (scene.scannedAfter) later(() => { if (scene.signedIn) return; keep({signedIn: true}); start(); }, scene.scannedAfter);
 }
 function asks(text, buttons, cover = document.body) {
   const box = h("div", {class: "modal", role: "dialog", "aria-modal": "true"}, h("div", id("confirm-popup"), h("div", id("popup-contents"), text), ...buttons.map(([name, does], n) => h("button", {...id(n ? "popup-controls-ok" : buttons.length > 1 ? "popup-controls-cancel" : "popup-controls-ok"), onclick: () => { box.remove(); does(); }}, name))));
