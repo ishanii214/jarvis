@@ -245,3 +245,22 @@ def test_g04_no_list_in_the_background(jarvis: Callable[..., Jarvis], monkeypatc
     time.sleep(0.5)
     assert not [e for e in j.events.all if e["type"] in ("problem", "notice", "hint")]
     assert opened(j, "Spotify") == "Opened Spotify." and len(counted.readers) == 2
+
+
+@pytest.mark.parametrize("answer, is_fault", [(0x80070490 - 2**32, False), (0x80004005 - 2**32, True)], ids=["no loudspeaker", "a fault"])
+def test_only_a_fault_of_the_sound_is_written_down(monkeypatch: pytest.MonkeyPatch, answer: int, is_fault: bool) -> None:
+    from comtypes import COMError
+    from pycaw.pycaw import AudioUtilities
+
+    from jarvis.pc import windows
+    from jarvis.pc.base import PcProblem
+
+    def none_there() -> None:
+        raise COMError(answer, "", (None, None, None, 0, None))
+
+    faults: list[str] = []
+    monkeypatch.setattr(AudioUtilities, "GetSpeakers", none_there)
+    monkeypatch.setattr(windows.log, "error", faults.append)
+    with pytest.raises(PcProblem, match="loudspeaker"):
+        windows._with_sound(lambda sound: sound)
+    assert faults == (["sound"] if is_fault else [])

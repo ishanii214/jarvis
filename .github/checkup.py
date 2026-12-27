@@ -31,7 +31,13 @@ MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
 # A machine of GitHub has no key and no sound, so these lines of --check say nothing about Jarvis.
 ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
 # Tests that fail here for a reason that has been looked into and isn't Jarvis. The report still names them, but doesn't count them.
+NO_SECOND_DESKTOP = "WebView2 opens no window on a second desktop of Windows here. The start check shows that it opens on the usual one"
 KNOWN_HERE = {
+    "test_window::test_f20_the_message_box": NO_SECOND_DESKTOP,
+    "test_window::test_f18_a_reminder_while_minimised[heard]": NO_SECOND_DESKTOP,
+    "test_window::test_f18_a_reminder_while_minimised[not heard]": NO_SECOND_DESKTOP,
+    "test_window::test_f14_how_much_it_uses": "without a graphics chip the processor has to draw the window",
+    "test_tools::test_d11_an_ordinary_input[<a href='https://example.com/'>here</a>]": "the '/a' in it is a real folder here, D:\\a",
     "test_setup::test_without_a_window[J4]": "it wants a user who is no administrator, and here everything runs as one",
     "test_desk_look::test_the_traffic_is_the_one_that_psutil_counts": "a machine of Azure has two network cards for the same traffic, and psutil lists only one",
 }
