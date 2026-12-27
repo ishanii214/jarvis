@@ -1109,6 +1109,18 @@ def test_e08_hey_jarvis_yes(bench: Callable[..., Bench]) -> None:
     assert (b.answers, b.mouth.said) == ([YES], [])
 
 
+def test_e08_its_name_while_it_listens_already(bench: Callable[..., Bench]) -> None:
+    """The window for the answer is open, and the owner says "Hey Jarvis" before the yes all the same."""
+    b = bench()
+    b.open_card()
+    b.hear(quiet(5), talk("hey jarvis", 6), quiet(11))
+    wait_until(lambda: b.parts.recorded and b.listening == "answer", 5)
+    assert b.mouth.chimes == 1 and b.answers == []
+    b.hear(quiet(3), talk("yes", 5), quiet(11))
+    wait_until(lambda: b.answers == [YES], 5)
+    assert b.mouth.said == [] and len(b.parts.recorded) == 2
+
+
 @pytest.mark.parametrize("words", ["yes", "yes go ahead", "no"])
 def test_e07_words_from_before_the_card_never_answer_it(bench: Callable[..., Bench], words: str) -> None:
     """The owner was still talking about something else when the card came."""

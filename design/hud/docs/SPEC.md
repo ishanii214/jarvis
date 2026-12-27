@@ -2371,7 +2371,8 @@ The skip is a safety rule. **[tested]** the last bit of a plain "Hey Jarvis" was
 | no | `answer_card(id, "no")` |
 | yes, with at least 4 speech frames and `avg_logprob` of at least -0.7 | `answer_card(id, "yes")` |
 | unclear, not understood, or a yes that misses those limits | the first time per card, Jarvis says "Sorry, was that a yes or a no?" and a new window opens; after that, `waiting` |
-| nobody spoke, or only the wake words | `waiting`; the card stays open for the rest of its time |
+| only the wake words | the chime, and a new window: whoever calls Jarvis although it listens already gives the answer next |
+| nobody spoke | `waiting`; the card stays open for the rest of its time |
 
 **[tested]** a real "Yes." had 4 to 6 speech frames and -0.27 to -0.63; wake-word ends taken for "Yes." had -0.72 and worse.
 

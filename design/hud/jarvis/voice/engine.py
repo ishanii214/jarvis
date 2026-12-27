@@ -1001,6 +1001,9 @@ class Voice:
         is_sure = is_understood and window.speech >= ENOUGH_SPEECH and heard.is_sure
         self._close_window(owner_spoke=True)
         if heard.is_clear and not words:
+            # Only the name. Whoever calls Jarvis although it listens already gives the answer next.
+            self._speaker.chime()
+            self._open_window(_Window("answer", window.card))
             return
         if heard.is_clear and is_stop(words, self._now):
             self._stop_everything()
