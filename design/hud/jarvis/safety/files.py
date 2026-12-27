@@ -371,6 +371,7 @@ def judge_move(source: Target, destination: Target, p: Paths | Landmarks) -> Rul
         _judge_change(destination.path, marks),
         PROTECTED if _is_fixed(source.path, marks) else ALLOWED,
         RENAME_UNKNOWN if changes_kind and new_kind not in SAFE_TO_OPEN else ALLOWED,
+        ALLOWED if RUN_BY_THEMSELVES.isdisjoint(_names(destination.path)) else WRITE_PROFILE,
         MOVE,
     )
 

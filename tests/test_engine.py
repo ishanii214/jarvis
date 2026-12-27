@@ -979,6 +979,24 @@ def test_e10_reminders_come_before_the_window(bench: Callable[..., Bench]) -> No
     assert b.mouth.said == ["A reminder: one.", "A reminder: two."]
 
 
+def test_e10_interrupting_one_reminder_keeps_the_others(bench: Callable[..., Bench], monkeypatch: pytest.MonkeyPatch) -> None:
+    b = bench()
+    say = b.mouth.say
+
+    def speak(text: str, english: str | None = None) -> None:
+        say(text, english)
+        b.mouth.begin(text)
+
+    monkeypatch.setattr(b.mouth, "say", speak)
+    b.voice.announce("A reminder: one.")
+    b.voice.announce("A reminder: two.")
+    wait_until(lambda: b.mouth.said, 5)
+    b.nothing_for(0.4)
+    assert b.mouth.said == ["A reminder: one."]
+    b.mouth.hush()
+    wait_until(lambda: b.mouth.said == ["A reminder: one.", "A reminder: two."], 5)
+
+
 @pytest.mark.parametrize("what", ["busy", "speaking", "card", "window"])
 def test_e10_a_reminder_waits_for_a_free_moment(bench: Callable[..., Bench], what: str) -> None:
     b = bench()
@@ -1288,6 +1306,18 @@ def test_a_microphone_that_goes_silent(bench: Callable[..., Bench]) -> None:
     assert 2.8 < time.monotonic() - began < 4 and b.ear.closed == 1
     wait_until(lambda: b.mic == "unavailable", 6)
     assert [e["text"] for e in b.events if e["type"] == "notice"] == [MIC_DEAD]
+
+
+def test_a_microphone_that_is_pulled_out_while_it_listens(bench: Callable[..., Bench]) -> None:
+    """The window ends with it. Otherwise nothing would be spoken any more."""
+    from jarvis.voice.devices import DeviceProblem
+    b = bench()
+    open_window(b)
+    b.ear.problem = DeviceProblem("gone")
+    wait_until(lambda: b.mic == "unavailable", 8)
+    assert b.listening == "" and not b.mouth.paused and not b.voice.was_called
+    b.voice.announce("A reminder: call the bank.")
+    wait_until(lambda: b.mouth.said == ["A reminder: call the bank."], 5)
 
 
 def test_a_microphone_that_comes_back(bench: Callable[..., Bench]) -> None:

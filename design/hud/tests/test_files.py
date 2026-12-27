@@ -158,6 +158,9 @@ def test_c02_examples(paths: Paths, action: str, text: str, level: Level, reason
     ("Documents\\page.html", "Documents\\other.html", "move"), ("Documents\\page.html", "Documents\\page.txt", "move"),
     # moves
     ("Documents\\a.txt", "Downloads\\a.txt", "move"), ("Documents\\a.txt", "D:\\work\\a.txt", "move"), ("Documents\\old", "Downloads\\old", "move"),
+    # PowerShell runs what is there by itself
+    ("Downloads\\profile.ps1", "Documents\\WindowsPowerShell\\profile.ps1", ""), ("Downloads\\x", "Documents\\PowerShell\\Modules\\x", ""),
+    ("Documents\\old", "Documents\\PowerShell", ""), ("Documents\\PowerShell\\a.txt", "Documents\\a.txt", "move"),
 ])
 def test_c02_rename_and_move(paths: Paths, old: str, new: str, order: str) -> None:
     ruling = judge_move(resolve(old, paths), resolve(new, paths), paths)

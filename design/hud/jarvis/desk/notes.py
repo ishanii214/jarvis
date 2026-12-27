@@ -15,6 +15,8 @@ LONGEST = 20_000
 FULL = f"The notepad has room for {LONGEST:,} characters."
 # What was on the page before somebody emptied it
 BEFORE = "notes.before.txt"
+# The same, while BEFORE holds a whole file of which the page only shows a part
+EMPTIED = "notes.emptied.txt"
 KEPT_WHOLE = f"The notepad can't show everything that is in its file. All of it is kept in {BEFORE}."
 # So long it may take until the page has heard of a change.
 A_MOMENT = 1.0
@@ -82,9 +84,20 @@ class Notepad:
         if self._text == self._in_file:
             return
         if self._in_file and not self._text.strip():
-            write_text(self._path.with_name(BEFORE), self._in_file)
+            name = EMPTIED if self._is_the_only_whole_copy() else BEFORE
+            write_text(self._path.with_name(name), self._in_file)
         write_text(self._path, self._text)
         self._in_file = self._text
+
+    def _is_the_only_whole_copy(self) -> bool:
+        """Whether BEFORE holds more than the page can show. When nobody can tell, it may."""
+        try:
+            text, is_whole = _decoded(read_bytes(self._path.with_name(BEFORE)))
+        except FileNotFoundError:
+            return False
+        except OSError:
+            return True
+        return len(text) > LONGEST or not is_whole
 
     def _load(self) -> str:
         try:

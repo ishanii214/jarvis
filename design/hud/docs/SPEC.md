@@ -1590,6 +1590,7 @@ For moving, renaming and deleting, these are BLOCK too: a drive's top folder, th
 | add to or replace a web page that doesn't begin as Jarvis's do (4.6) | ASK "This web page can also run scripts from other files, which you don't see here." | same |
 | write, add to or replace any other type | ASK "This kind of file can be run as a program, or isn't one Jarvis knows." | same |
 | write anything into a folder called `PowerShell` or `WindowsPowerShell` | ASK, always: "PowerShell runs what is in this folder by itself, whenever it starts." | same |
+| move anything into a folder called `PowerShell` or `WindowsPowerShell`, or give a folder that name | ASK, always, with the same reason as for writing | same |
 | move, rename | ASK "This moves or renames something you have." | ASK |
 | rename to a different ending that isn't a safe type | ASK, always: "The new name turns this into a kind of file that Jarvis doesn't know as safe." | same |
 | move more than 60 at once | ASK, always: "These are many at once." | same |
@@ -2380,7 +2381,7 @@ If a `command` window or `hearing` is already under way when a card opens, those
 
 ### 7.8 Reminders and the countdown
 
-A reminder is shown at once, whatever is going on. It is spoken when nothing else is: no request running, no card, no speech, no open key panel, and it is known whether ElevenLabs can speak (or 20 s have gone by since the start), and the engine is `waiting` or `off`. Several are spoken one after the other. It never interrupts, and it opens no window.
+A reminder is shown at once, whatever is going on. It is spoken when nothing else is: no request running, no card, no speech, no open key panel, and it is known whether ElevenLabs can speak (or 20 s have gone by since the start), and the engine is `waiting` or `off`. Several are spoken one after the other, and interrupting one keeps the others. It never interrupts, and it opens no window.
 
 - On time: "A reminder: {text}."
 - More than 2 minutes late: "While I was away you had a reminder for {when}: {text}.", where `{when}` is "19:30" for today, "yesterday at 19:30", "Monday at 19:30" for up to six days ago, and "3 December at 19:30" before that.
@@ -2774,7 +2775,7 @@ Only the line `ANTHROPIC_API_KEY=...` matters. It is read with `dotenv_values()`
 
 `desk.json`: what the owner has chosen for the window (8.9), among it `look`, `look_stays` and `pictures_run`. In a file from before there were colours, `full_screen` doesn't count, because nobody had chosen it.
 
-`notes.txt`: the notepad, UTF-8. Another program may change it while Jarvis is closed. If it can't be read, nothing is written to it until it can. When somebody empties the notepad, what was on it goes to `notes.before.txt`, and so does a whole file that the notepad can't show: one of more than 20,000 characters or with a strange encoding.
+`notes.txt`: the notepad, UTF-8. Another program may change it while Jarvis is closed. If it can't be read, nothing is written to it until it can. When somebody empties the notepad, what was on it goes to `notes.before.txt`, and so does a whole file that the notepad can't show: one of more than 20,000 characters or with a strange encoding. While such a file is there, what is emptied goes to `notes.emptied.txt` instead.
 
 `backups\{YYYYMMDD-HHMMSS}-{name}`: old versions of replaced files; Jarvis never deletes them. `webview\`: the browser profile of the window. `work\`: emptied at every start. `modules.pack`: 2.5; about 40 MB, made again whenever it is missing. `dry_run.jsonl`: 11.2.
 

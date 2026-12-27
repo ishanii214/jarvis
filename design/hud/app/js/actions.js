@@ -152,7 +152,9 @@ export function calendarCard(entry) {
   const when = new Date(entry.start).toLocaleString("en-GB", form) + (entry.isAllDay ? ", all day" : "");
   const google = {label: "Open Google Calendar", href: googleAddress(entry)};
   const asFile = {label: isApple ? "Add to calendar" : "Save as a file", act: () => giveFile(file, entry.title)};
-  const alarm = entry.alarm == null ? [] : [["Rings", entry.alarm ? `${entry.alarm} minutes before` : "when it begins"]];
+  const rings = entry.alarm == null ? "" : entry.alarm ? `${entry.alarm} minutes before` : "when it begins";
+  // The address of Google Calendar can't carry the alarm, only the file does.
+  const alarm = rings ? [[isApple ? "Rings" : "To ring", isApple ? rings : `${rings}: set this in Google Calendar, or save the entry as a file`]] : [];
   return {
     icon: "calendar", title: entry.title,
     facts: [["When", when], ...(entry.place ? [["Where", entry.place]] : []), ...alarm], text: entry.notes,

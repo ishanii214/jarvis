@@ -513,6 +513,10 @@ class Voice:
 
     def _mic_fails(self, text: str) -> None:
         self._close_mic()
+        # Without frames an open window would never end, and Jarvis would stay silent.
+        self._to_skip = self._tail = 0
+        self._next = ""
+        self._close_window(owner_spoke=False)
         self._mic_has_failed = self._mic_notice = True
         self._mic_pause = FIRST_PAUSE
         self._next_try = time.monotonic() + FIRST_PAUSE
@@ -646,10 +650,12 @@ class Voice:
             self._quiet_since = None
             return
         if self._can_announce():
+            # One at a time: whoever interrupts it empties the speaker's queue, and the others would be lost.
             while self._reminders:
                 line = self._reminders.popleft()
                 if self._speaker.on and self.still_holds(line[0]):
                     self._speaker.say(*line)
+                    break
             self._quiet_since = None
             return
         if self._waits_for_stop():

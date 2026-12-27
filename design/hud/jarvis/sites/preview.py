@@ -193,8 +193,10 @@ class Stage:
 
 def _watched_files(root: Path) -> list[Path]:
     files = []
-    for folder in (root, *(path for path in root.iterdir() if path.is_dir() and not path.name.startswith("."))):
-        files += [path for path in folder.iterdir() if path.suffix.lower() in WATCHED]
+    # The owner may delete or rename a folder at any moment.
+    with suppress(OSError):
+        for folder in (root, *(path for path in root.iterdir() if path.is_dir() and not path.name.startswith("."))):
+            files += [path for path in folder.iterdir() if path.suffix.lower() in WATCHED]
     return files[:MOST_WATCHED]
 
 

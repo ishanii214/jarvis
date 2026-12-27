@@ -19,7 +19,17 @@ from jarvis.errors import ToolFailed
 from jarvis.pc.base import PcProblem
 from jarvis.pc.windows import why_not_recycle
 from jarvis.safety.approvals import Block, make_card
-from jarvis.safety.files import MANY, RENAME_UNKNOWN, Landmarks, Target, is_inside, judge_delete, judge_move, resolve
+from jarvis.safety.files import (
+    MANY,
+    RENAME_UNKNOWN,
+    WRITE_PROFILE,
+    Landmarks,
+    Target,
+    is_inside,
+    judge_delete,
+    judge_move,
+    resolve,
+)
 from jarvis.safety.levels import ALLOWED, strictest
 from jarvis.safety.orders import is_named
 from jarvis.tools.paths import (
@@ -112,6 +122,8 @@ def tools(s: Services) -> list[Any]:
                 if not folder.exists:
                     rows.append(("New folder", "This folder will be created."))
             blocks.append(Block(label, "text", listed))
+        if WRITE_PROFILE in judged:
+            rows.append(("Warning", WRITE_PROFILE.reason))
         only = next(iter(folders))
         if len(folders) > 1:
             question = lines.MOVE_TO_FOLDERS.filled(n=len(trips), m=len(folders))
@@ -177,6 +189,8 @@ def tools(s: Services) -> list[Any]:
             question = lines.RENAME_SEVERAL.filled(n=len(changes))
             renamed = [f"{names[change.source.path]} → {change.name}" for change in changes]
             blocks = [Block("New names", "text", "\n".join(renamed))]
+        if WRITE_PROFILE in judged:
+            rows.append(("Warning", WRITE_PROFILE.reason))
         if ruling == RENAME_UNKNOWN:
             rows.append(("Warning", ruling.reason))
             question = lines.RENAME_KIND

@@ -4,6 +4,7 @@ from __future__ import annotations
 import http.client
 import json
 import re
+import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -298,8 +299,19 @@ def test_a_change_can_be_taken_back_again_and_again(shelf: Shelf) -> None:
             shelf.keep_version(root)
     assert shelf.take_back(root) and (root / "index.html").read_text() == "<p>1</p>" and not (root / "about.html").exists()
     assert shelf.notes(root).title == "Shop 1"
+    shelf.keep_version(root)                # by a change that then failed
     assert shelf.take_back(root) and (root / "css" / "style.css").read_text() == "/* 0 */"
     assert not shelf.take_back(root)
+
+
+def test_a_new_site_doesnt_take_over_the_versions_of_a_deleted_one(shelf: Shelf) -> None:
+    old = shelf.new_folder("Cafe")
+    write_files(old, {"index.html": "old"})
+    shelf.keep_version(old)
+    shutil.rmtree(old)
+    new = shelf.new_folder("Cafe")
+    write_files(new, {"index.html": "new"})
+    assert not shelf.take_back(new) and (new / "index.html").read_text() == "new"
 
 
 def test_a_site_is_found_by_what_the_owner_calls_it(shelf: Shelf) -> None:
@@ -412,6 +424,13 @@ def test_a_page_loads_again_when_a_file_has_changed(shown: tuple[str, Path], pre
     assert events(address, before, 1) == [{"kind": "styles", "id": "", "is_patient": False}]
     (root / "index.html").write_text("<p>New</p>")
     assert events(address, before, 1) == [{"kind": "reload", "id": "", "is_patient": False}]
+
+
+def test_a_folder_that_is_deleted_while_it_is_shown(shown: tuple[str, Path], preview: Preview) -> None:
+    stage = preview.stage(shown[1].name)
+    before = stage.state()
+    shutil.rmtree(shown[1])
+    assert stage.state() != before
 
 
 def test_names_that_nobody_has_made_are_found() -> None:
@@ -714,6 +733,20 @@ def test_changes_are_there_in_a_moment_and_can_be_taken_back(around: Around) -> 
     assert around.sites.take_back(around, site) and "background: var(--bg)" in style.read_text(encoding="utf-8")
 
 
+def test_a_change_that_fails_is_nothing_to_take_back(around: Around) -> None:
+    around.sites.make(around, "a shop for lamps")
+    around.wait_for(1)
+    site = around.sites.shelf.find("")
+    assert site
+    around.sites.change(around, site, "The header is to be red")
+    around.wait_for(2)
+    around.sites.change(around, site, "Nonsense")
+    around.wait_for(3)
+    time.sleep(0.1)
+    assert around.sites.take_back(around, site)
+    assert "background: #c00" not in (site.root / "css" / "style.css").read_text(encoding="utf-8"), "the red header is what was changed last"
+
+
 def test_a_change_sees_only_the_code_that_it_needs(around: Around) -> None:
     around.sites.make(around, "a shop for lamps")
     around.wait_for(1)
@@ -891,6 +924,24 @@ def test_a_hidden_browser_that_was_started_is_always_ended(tmp_path: Path, monke
     hidden = edge.Hidden(tmp_path, CancelToken())
     hidden.begin()
     hidden.close()
+    assert ended == [True]
+
+
+def test_a_browser_that_fails_right_after_its_start_is_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from jarvis.sites import edge
+
+    ended: list[bool] = []
+
+    def stopped(*args: Any, **named: Any) -> None:
+        raise edge.BrowserGone
+
+    monkeypatch.setattr(edge, "find_browser", lambda: tmp_path)
+    monkeypatch.setattr(edge.Browser, "_start", lambda *args: None)
+    monkeypatch.setattr(edge.Browser, "_first_page", lambda self: "one")
+    monkeypatch.setattr(edge.Browser, "call", stopped)
+    monkeypatch.setattr(edge.Browser, "close", lambda self: ended.append(True))
+    with pytest.raises(edge.BrowserGone):
+        edge.Browser(tmp_path, CancelToken())
     assert ended == [True]
 
 

@@ -290,6 +290,17 @@ def test_notes_that_were_changed_with_another_program(sample: Make, tmp_path: Pa
     assert is_whole or (folder / notes.BEFORE).read_bytes() == data
 
 
+def test_emptying_the_page_keeps_the_only_whole_copy_of_a_long_file(sample: Make, tmp_path: Path) -> None:   # noqa: F811
+    folder, data = data_folder(tmp_path), ("m" * 25_000).encode()
+    (folder / "notes.txt").write_bytes(data)
+    d = sample()
+    d.done()
+    d.call("note", "")
+    d.done()
+    assert pad(d).read_bytes() == b"" and pad(d, notes.BEFORE).read_bytes() == data
+    assert pad(d, notes.EMPTIED).read_text(encoding="utf-8") == "m" * 20_000
+
+
 def test_a_page_that_is_loaded_anew_has_the_newest_notes(paged: Any) -> None:
     """Not those that the first page was told at the start."""
     d, page = paged()

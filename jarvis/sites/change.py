@@ -58,8 +58,9 @@ class Change:
 
     def run(self) -> None:
         self._stage.tell("phase", phase="changing", text="Changing your website")
-        self._tools.shelf.keep_version(self.root)
         changes = self._asked()
+        # Not before: when Claude's answer can't be used, there is nothing to take back.
+        self._tools.shelf.keep_version(self.root)
         self.say = changes.say
         before = self.draft.plan
         rewrite = dict(changes.rewrite)

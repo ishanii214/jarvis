@@ -12,7 +12,7 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from jarvis.store import read_json, unused, write_bytes, write_json
+from jarvis.store import read_json, write_bytes, write_json
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -75,7 +75,10 @@ class Shelf:
         if RESERVED.fullmatch(name):
             name = f"{name} site"
         self.root.mkdir(parents=True, exist_ok=True)
-        path = unused(self.root / name)
+        path, number = self.root / name, 2
+        # What Jarvis keeps about a site stays when its folder is deleted. A new one mustn't take over those versions.
+        while path.exists() or (self._own / path.name).exists():
+            path, number = self.root / f"{name}-{number}", number + 1
         path.mkdir()
         return path
 
@@ -133,6 +136,9 @@ class Shelf:
     def take_back(self, root: Path) -> bool:
         """Puts the files back as they were before the last change. False when there is nothing to go back to."""
         versions = self._versions(root)
+        # A change that ended before it had written anything has left the same files here.
+        while versions and _code_in(versions[-1]) == _code_in(root):
+            shutil.rmtree(versions.pop(), ignore_errors=True)
         if not versions:
             return False
         last = versions[-1]
@@ -160,6 +166,10 @@ def code_files(root: Path) -> list[Path]:
     folders = [root, *(path for path in root.iterdir() if path.is_dir() and not path.name.startswith("."))]
     files = [path for folder in folders for path in folder.iterdir() if path.is_file()]
     return sorted(path for path in files if path.suffix.lower() in CODE)
+
+
+def _code_in(root: Path) -> dict[Path, bytes]:
+    return {file.relative_to(root): file.read_bytes() for file in code_files(root)}
 
 
 def write_files(root: Path, files: Mapping[str, str | bytes]) -> list[str]:

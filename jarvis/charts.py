@@ -96,6 +96,7 @@ class Chart:
 
 def number_in(text: str) -> Number | None:
     """What a cell holds. None: it isn't a number."""
+    text = text.replace("\u2212", "-")  # the real minus sign
     if percent := PERCENT.fullmatch(text):
         return float(percent[1]) / 100, "0.##%" if "." in percent[1] else "0%"
     if money := MONEY.fullmatch(text):

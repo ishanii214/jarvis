@@ -129,6 +129,17 @@ def test_deleting(archive: Archive, tmp_path: Path) -> None:
     assert archive.current != talk_id
 
 
+def test_one_that_came_back_from_the_recycle_bin_goes_on(archive: Archive, tmp_path: Path) -> None:
+    say(archive, "one", "yes")
+    talk_id, bin_ = archive.current, tmp_path / "bin.json"
+    assert archive.delete(talk_id, lambda path: path.rename(bin_) and None)
+    bin_.rename(tmp_path / "conversations" / f"{talk_id}.json")
+    archive.listen({"type": "recalled", "id": talk_id})
+    say(archive, "two")
+    talk = archive.read(talk_id)
+    assert talk and [turn.text for turn in talk.turns][:3] == ["one", "yes", "two"]
+
+
 def test_deleting_that_fails(archive: Archive) -> None:
     say(archive, "one", "yes")
 

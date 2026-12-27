@@ -101,13 +101,13 @@ class Browser:
             self._start(program, profile)
             self._unregister = token.on_cancel(self._wake)
             self._session = self._first_page()
+            for domain in ("Page", "Runtime", "Log", "Network"):
+                self.call(f"{domain}.enable")
+            self.call("Emulation.setFocusEmulationEnabled", enabled=True)
+            self.call("Page.addScriptToEvaluateOnNewDocument", source=NOTHING_BLOCKS)
         except BaseException:
             self.close()
             raise
-        for domain in ("Page", "Runtime", "Log", "Network"):
-            self.call(f"{domain}.enable")
-        self.call("Emulation.setFocusEmulationEnabled", enabled=True)
-        self.call("Page.addScriptToEvaluateOnNewDocument", source=NOTHING_BLOCKS)
 
     def _start(self, program: Path, profile: Path) -> None:
         to_read, self._out = os.pipe()

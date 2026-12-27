@@ -106,6 +106,9 @@ class Archive:
         if kind in ("cleared", "recalled"):
             with self._lock:
                 self._talk = self.read(event["id"]) if kind == "recalled" else None
+                if self._talk:
+                    # The owner has taken it back out of the Recycle Bin.
+                    self._deleted.discard(self._talk.id)
                 self._reply = None
         elif kind == "user":
             names = f"[Attached: {', '.join(event['files'])}]" if event.get("files") else ""
