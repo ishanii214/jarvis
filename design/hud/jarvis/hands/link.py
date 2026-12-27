@@ -31,6 +31,8 @@ ANY_PROCESS = 0xFFFFFFFF
 
 # What stands as the program of a window of Jarvis itself, and of a Store app that nobody can tell from the others.
 OWN = "jarvis"
+# The program of the window that Jarvis opens for its own work on the web.
+OWN_BROWSER = "jarvis's browser"
 STORE_FRAME = "applicationframehost"
 # The states of the control that gets the keys, and of a field that may hold more text than it tells.
 CURSOR = "cursor here"

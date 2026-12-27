@@ -55,6 +55,9 @@ FAILURES = {
     ),
     "no cursor": "The cursor didn't get into line {n}, so nothing was typed.",
     "card open": "The owner has a question on the screen, so nothing was done.",
+    "covered": "Line {n} is covered by something else, which has to go first:",
+    "wants a file": "Line {n} asks for a file. Use attach with its number.",
+    "no file": "Line {n} takes no file.",
 }
 WINDOW_CHANGED = "Not done: the window has changed. Look again."
 CHANGED_AFTER_YES = (

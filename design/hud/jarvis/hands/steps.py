@@ -30,7 +30,7 @@ from jarvis.hands.view import HOLDS_VALUE, is_private_there, write_down
 from jarvis.reminders import spelled_out
 from jarvis.safety.files import PathRefused, judge_read, resolve
 from jarvis.safety.levels import ALLOWED, Level
-from jarvis.safety.orders import is_in_their_words, is_named, is_ordered
+from jarvis.safety.orders import is_dictated, is_in_their_words, is_ordered
 from jarvis.voice.text import yes_or_no
 
 if TYPE_CHECKING:
@@ -91,14 +91,17 @@ class NotDone(Exception):
 class Steps:
     """The tools of the loop, one method for each. They return what Claude is told, or raise NotDone or StepFailed."""
 
+    scene = Scene
+    labels = LABELS
+
     def __init__(self, hand: Hand, services: Services, asked: str, task: str) -> None:
         self._hand = hand
         self._s = services
         self._asked = asked
         self._task = task
         self._owner = Owner(services)
-        self._scene = Scene(hand, services, self._owner)
-        self._tools = {tool.name: tool for tool in hands_tools(self)}
+        self._scene = self.scene(hand, services, self._owner)
+        self._tools = {tool.name: tool for tool in self._own_tools()}
         # What the fields hold that Jarvis has filled in.
         self._own_texts: dict[int, str] = {}
         # What it has filled in, chosen and ticked since something was last sent, as it stands on a card.
@@ -133,11 +136,11 @@ class Steps:
     def run(self, call: dict[str, Any]) -> tuple[str, bool]:
         """Runs a call of Claude's. Returns what Claude is told, and whether the rest of its reply may follow."""
         name = call["name"]
-        self._facts = {"tool": name if name in LABELS else "unknown"}
+        self._facts = {"tool": name if name in self.labels else "unknown"}
         started, status = time.monotonic(), "failed"
         if name != "finish":
             self.count += 1
-            self._owner.begin_step(call["id"], LABELS.get(name, "Unknown step"), self._about(call["input"]))
+            self._owner.begin_step(call["id"], self.labels.get(name, "Unknown step"), self._about(call["input"]))
         try:
             text = self._answer(name, call["input"])
             status = "done"
@@ -156,7 +159,7 @@ class Steps:
         return text, status == "done"
 
     def skip(self, call: dict[str, Any]) -> None:
-        self._owner.skip_step(call["id"], LABELS.get(call["name"], "Unknown step"))
+        self._owner.skip_step(call["id"], self.labels.get(call["name"], "Unknown step"))
 
     def end_turn(self) -> None:
         """All calls of a reply have run, and Claude looks at what came of them."""
@@ -250,7 +253,7 @@ class Steps:
         where = "to another part" if is_empty else to
         self._owner.see(f"scrolling {where}")
         done = self._hand.scroll(number, to)
-        return self._told(f"Scrolled {where}.", done, self._scene.news(*SETTLE_SECONDS))
+        return self._told(f"Scrolled {where}.", done, self._scene.news(*self._pauses))
 
     def wait(self, seconds: int) -> str:
         seconds = min(max(seconds, SHORTEST_WAIT), LONGEST_WAIT)
@@ -262,6 +265,13 @@ class Steps:
             raise NotDone(SEE_FIRST)
         self.ending = (done, report)
         return ""
+
+    def _own_tools(self) -> list[Any]:
+        return hands_tools(self)
+
+    @property
+    def _pauses(self) -> tuple[float, ...]:
+        return SETTLE_SECONDS
 
     # What the rules and the owner say
 
@@ -347,8 +357,7 @@ class Steps:
             return is_a_name and is_in_their_words(control.name, said) and is_ordered("press", said)
         if result != "send" or going.has_more or not (going.whom and going.texts):
             return False
-        is_theirs = all(is_named(name, said) for name in going.whom)
-        return is_theirs and all(is_in_their_words(text, said) for text in going.texts) and is_ordered("send", said)
+        return is_dictated(going.texts, going.whom, said)
 
     def _as_it_is(self, control: Control, others: Collection[int] = ()) -> Expected:
         """The step needs the same page, the same control and, of the rest of the window, only these others."""
@@ -415,7 +424,7 @@ class Steps:
         finally:
             self._owner.hear("")
         try:
-            news = self._scene.news(*SETTLE_SECONDS)
+            news = self._scene.news(*self._pauses)
         except Declined:
             # The step has led to a site that Jarvis may not use. So it was taken.
             taken.outcome = "done"

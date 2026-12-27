@@ -12,7 +12,7 @@ from functools import cache
 from itertools import takewhile
 from typing import TYPE_CHECKING
 
-from jarvis.hands.link import CURSOR, OWN
+from jarvis.hands.link import CURSOR, OWN, OWN_BROWSER
 from jarvis.language import words_of
 from jarvis.safety.approvals import HIDDEN
 from jarvis.safety.levels import ALLOWED, Level, Ruling
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
     from jarvis.hands.link import AppWindow, Control, View
 
-BROWSERS = {"msedge", "chrome", "brave", "firefox", "opera", "vivaldi"}
+BROWSERS = {"msedge", "chrome", "brave", "firefox", "opera", "vivaldi", OWN_BROWSER}
 
 # In front of each = is the reason. In these three texts an indented line belongs to the one above it.
 BLOCKED_PROGRAMS = """\
@@ -70,6 +70,7 @@ pay: pay, payment, buy, purchase, =order, order now, place order, confirm order,
     add money, add funds, deposit, invest, transfer now, =trade, trade now, =sell, sell now, =bid, place bid,
     place bet, pre order, request ride, start membership, start subscription, autopay, charged, billed, भुगतान, पेमेंट,
     पे करें, खरीदें, ऑर्डर करें, ऑर्डर दें, पैसे भेजें, रिचार्ज करें, दान करें, ट्रांसफ़र करें
+leads: =buy, =buy online, =buy ticket, =buy tickets, =purchase, =order, =donate, =renew, =recharge, =खरीदें, =ऑर्डर करें
 human: captcha, recaptcha, hcaptcha, security challenge, not a robot, you are human, you're human, रोबोट नहीं
 neutral: ok, okay, continue, done, apply, save, start, ठीक है, जारी रखें, हो गया, लागू करें, सहेजें, बंद करें
 confirm: yes, confirm, proceed, finish, sure, i'm sure, go ahead, do it, i understand, हाँ, जी हाँ, पुष्टि करें,
@@ -368,7 +369,7 @@ def _by_its_words(name: str, control: Control, around: _Around) -> str:
     said = _first_that_fits(BY_NAME, [words], around.has_text) if _is_label(control, words) else ""
 
     if _is_pressed(control, words) and _fits("pay", [words]):
-        return "pay"
+        return "unknown" if _only_leads_there(control, words) else "pay"
     if control.kind in PRESSED - {"link"} and PRICE.search(name):
         return "pay"
     if _fits("human", [words, *dialog, _plain(control.frame)]):
@@ -393,6 +394,11 @@ def _by_its_words(name: str, control: Control, around: _Around) -> str:
         # Like a person in a share menu.
         return at_once
     return said or ("send" if is_sending else "open")
+
+
+def _only_leads_there(control: Control, words: str) -> bool:
+    """Whether this is a link of a page such as "Buy", behind which the shop begins. Paying there is a button."""
+    return control.kind == "link" and not control.dialog and bool(site_of(control.address)) and _fits("leads", [words])
 
 
 def _by_what_is_around(control: Control, words: str, dialog: list[str], around: _Around) -> str:

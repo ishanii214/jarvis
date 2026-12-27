@@ -55,6 +55,10 @@ STAYS = (
 
 
 class Worker:
+    prompt = HANDS_PROMPT
+    # In the log
+    name = "use_app"
+
     def __init__(
         self,
         *,
@@ -75,11 +79,11 @@ class Worker:
         token = services.token
         token.check()
         try:
-            hand = self._start_hand()
+            hand = self._hand(services)
         except HandProblem as problem:
             raise ToolFailed(PROBLEMS[problem.kind].format(app=app)) from problem
         unregister = token.on_cancel(hand.end)
-        steps = Steps(hand, services, app, task)
+        steps = self._steps(hand, services, app, task)
         try:
             return self._work(steps, services)
         except HandProblem as problem:
@@ -95,12 +99,18 @@ class Worker:
         except (Blocked, Cancelled, ToolFailed):
             raise
         except Exception as fault:
-            log.error("use_app")
+            log.error(self.name)
             raise ToolFailed(_told(steps, FAULT)) from fault
         finally:
             unregister()
             steps.leave()
             hand.end()
+
+    def _hand(self, services: Services) -> Hand:
+        return self._start_hand()
+
+    def _steps(self, hand: Hand, services: Services, app: str, task: str) -> Steps:
+        return Steps(hand, services, app, task)
 
     def _work(self, steps: Steps, services: Services) -> str:
         messages = [_message("user", [{"type": "text", "text": steps.start()}])]
@@ -126,7 +136,7 @@ class Worker:
         return Request(
             model=self._model(),
             effort=EFFORT,
-            system=HANDS_PROMPT,
+            system=self.prompt,
             messages=[],
             tools=tools,
             most_tokens=MOST_TOKENS,
