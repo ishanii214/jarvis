@@ -80,7 +80,7 @@ def page_at(port: int) -> str:
     """What the page of Jarvis's window says about itself, or nothing while there is none."""
     try:
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as answer:
-            return ", ".join(f"{page['title']!r}" for page in json.load(answer) if page["type"] == "page")
+            return ", ".join(repr(page["title"][:40]) for page in json.load(answer) if page["type"] == "page")
     except (OSError, ValueError):
         return ""
 
@@ -104,7 +104,7 @@ def start(out: Path) -> int:
                 page = page_at(port)
             seconds = time.monotonic() - began
             how = "hidden" if hidden == "1" else "shown"
-            print(f"{'OK' if page else 'PROBLEM'}: the window ({how}) has {f'the page {page}' if page else 'no page'} after {seconds:.0f} s, exit code {jarvis.poll()}")
+            print(f"{'OK' if page else 'PROBLEM'}: the window ({how}) has {f'a page, titled {page},' if page else 'no page'} after {seconds:.0f} s, exit code {jarvis.poll()}")
             children = psutil.Process(jarvis.pid).children(recursive=True) if jarvis.poll() is None else []
             if not page:
                 failed = 1
