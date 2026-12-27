@@ -16,7 +16,7 @@ permissions:
 
 concurrency:
   group: checkup-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false     # a run takes long, and its results count even when something newer has come
 
 jobs:
   run:
