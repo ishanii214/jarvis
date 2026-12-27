@@ -27,7 +27,7 @@ GROUPS = {          # in this order, because the pack that the second one makes 
     "pack": ["test_packed.py"],
     "fake": ["test_fake_claude.py", "test_fake_elevenlabs.py"],
     "engine": ["test_engine.py", "test_echo.py", "test_devices.py", "test_memory.py", "test_shared.py", "test_speaker.py", "test_misses.py"],
-    "small": ["test_urls.py", "test_approvals.py", "test_text.py", "test_cost.py", "test_sources.py", "test_problems.py", "test_history.py", "test_skill_checks.py",
+    "small": ["test_urls.py", "test_approvals.py", "test_text.py", "test_cost.py", "test_sources.py", "test_problems.py", "test_history.py", "test_talks.py", "test_attachments.py", "test_herald.py", "test_skill_checks.py",
               "test_language.py", "test_limits.py", "test_elevenlabs.py", "test_hindi_words.py", "test_what_to_stop.py",
               "test_password_behind_hai.py", "test_a_new_key_keeps_the_voice.py", "test_commands.py", "test_ready.py", "test_ahead.py", "test_orders.py"],
     "talk": ["test_conversation.py", "test_seam.py"],
@@ -36,10 +36,10 @@ GROUPS = {          # in this order, because the pack that the second one makes 
     "hour": ["test_voice.py"],
     "skills": ["test_skills.py", "test_guard.py"],
     "start": ["test_startup.py", "test_rest.py"],
-    "page": ["test_page.py", "test_page_use.py", "test_page_voice.py", "test_hindi_page.py", "test_ring.py", "test_page_yes.py"],
+    "page": ["test_page.py", "test_page_use.py", "test_page_voice.py", "test_hindi_page.py", "test_ring.py", "test_page_yes.py", "test_page_more.py"],
     "desk": ["test_desk.py", "test_desk_look.py", "test_around.py", "test_desk_page.py"],
     "hands": ["test_hands_loop.py", "test_hands_doing.py", "test_hands_ways.py", "test_hands_keyboard.py"],
-    "tools": ["test_tools.py", "test_ordered.py", "test_reading.py", "test_files.py", "test_secrets.py", "test_child.py", "test_com.py"],
+    "tools": ["test_tools.py", "test_ordered.py", "test_reading.py", "test_files.py", "test_documents.py", "test_secrets.py", "test_child.py", "test_com.py"],
 }
 ONLY = {ALONE: "not e16 and not recordings", "hour": "e16 or recordings"}      # Jarvis hears these as fast as it can, so they need no quiet PC
 

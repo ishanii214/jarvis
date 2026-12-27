@@ -173,6 +173,9 @@ class RecordingSpeaker:
     def set_on(self, on: bool) -> None:
         self.on = on
 
+    def get_ready(self) -> None:
+        pass
+
     def hush(self) -> None:
         self.log.append((time.monotonic(), "hush", ""))
 
@@ -201,7 +204,7 @@ class SilentVoice:
     def set_mic(self, on: bool) -> None:
         self.log.append(("set_mic", on))
 
-    def request_finished(self, follow_up: bool) -> None:
+    def request_finished(self, follow_up: bool, has_asked: bool = False) -> None:
         self.log.append(("request_finished", follow_up))
 
     def card_opened(self, card: Any) -> None:

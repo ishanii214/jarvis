@@ -9,10 +9,12 @@ from typing import Any
 
 import desk_data
 from devtools import HeadlessEdge, Page
+from jarvis.voicepanel import LANGUAGE_ROWS
 
 METHODS = ("ready", "expect", "send_text", "stop", "stop_power", "answer_card", "set_mic", "set_voice", "new_conversation", "open_link", "open_key_page", "save_key",
-           "open_voice_panel", "close_voice_panel", "use_built_in_voice", "open_voice_page", "save_voice_key", "choose_voice", "hear_voice", "desk",
-           "talk", "open_model_panel", "close_model_panel", "choose_model", "use_model_before", "open_price_page")
+           "open_voice_panel", "close_voice_panel", "use_built_in_voice", "open_voice_page", "save_voice_key", "choose_voice", "hear_voice", "choose_language", "desk",
+           "talk", "open_model_panel", "close_model_panel", "choose_model", "use_model_before", "open_price_page",
+           "open_talks", "close_talks", "find_talks", "delete_talk", "keep_talks", "open_talk", "attach", "detach", "copy")
 # The three of F1, and what is left on this PC, whose screen is too low for the usual window.
 SIZES = {"normal": (1106, 700), "small": (766, 520), "large": (1700, 950), "here": (1106, 608)}
 # The whole screen of most PCs, and the same with a title bar and the taskbar
@@ -145,7 +147,8 @@ SCRIPT = "<img src=x onerror=alert(1)>"
 VOICE_NAMES = ["W" * 40, SCRIPT, "Alexander the Great of the Western Isles", "Donau-Dampfschifffahrts-Gesellschaftsrat", "i" * 40, "Dr. Ada M. W. Q. Lovelace-Montgomery III",
                "\u0906\u0930\u094d\u0925\u0930 " * 6 + "\u0905\u092c\u0915\u0921", "\u202eretne sdrawkcab si eman siht fo flah en"]
 ABOUT = "male, south african, a deep and calm voice for long stories, may stop on 31 December"
-A_VOICE = {"type": "voice_panel", "open": True, "has_key": True, "message": "", "kind": "info", "voices": [], "chosen": ""}
+A_VOICE = {"type": "voice_panel", "open": True, "has_key": True, "message": "", "kind": "info", "voices": [], "chosen": "",
+           "language": "auto", "languages": LANGUAGE_ROWS}
 VOICE_SCENES: dict[str, dict[str, Any] | None] = {
     "status line": None,
     "voice key": A_VOICE | {"has_key": False},
@@ -187,6 +190,15 @@ def prepare_voice(page: Page, name: str) -> None:
     settle(page, 0.4)
 
 
+def hold(page: Page, value: int, bands: list[int] | None = None, kind: str = "level") -> None:
+    """A voice that goes on and on with the same sound, as the engine would send it: a new piece every 80 ms. 0 ends it."""
+    event = {"type": kind, "value": value} | ({"bands": [bands, bands]} if bands else {})
+    page.run("""event => { clearInterval(window.voice); if (event) { jarvis.receive([event]); window.voice = setInterval(() => jarvis.receive([event]), 80); } }""",
+             event if value or bands else None)
+
+
+# How strong the tones of a spoken vowel are, from the deepest to the sharpest
+A_VOWEL = [38, 71, 88, 64, 52, 83, 97, 76, 48, 39, 58, 72, 61, 40, 28, 33, 45, 37, 22, 14, 9, 4]
 KEY_PANEL = {"type": "key_panel", "open": True, "kind": "error",
              "message": "That isn't a whole Claude key. It starts with sk-ant- and is about 100 characters long. The key page shows a key only once, so if you can't "
                         "see yours any more, create a new one there and paste it here."}
@@ -196,7 +208,7 @@ def prepare(page: Page, name: str) -> None:
     """Brings the window into one of the scenes."""
     send(page, *scene(name))
     if name in ("listening", "speaking"):
-        send(page, {"type": "level", "value": 20 if name == "listening" else 7})
+        hold(page, 16 if name == "listening" else 9, A_VOWEL if name == "listening" else [round(tone * .6) for tone in A_VOWEL])
     if name == "scrolled up":
         page.run('document.getElementById("log").scrollTop = 40')
         settle(page)

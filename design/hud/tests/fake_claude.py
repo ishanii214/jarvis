@@ -1241,6 +1241,10 @@ class Handler(BaseHTTPRequestHandler):
             fake.note(e)
             self.send_failure(record, e.status, e.kind, e.answer)
             return
+        except ConnectionError:
+            # Jarvis was closed at the moment in which it got its answer.
+            self.close_connection = True
+            return
         except Exception:
             # A fault in this file must not look like a fault in Jarvis.
             fake.note(f"fault in fake_claude.py: {traceback.format_exc()}")

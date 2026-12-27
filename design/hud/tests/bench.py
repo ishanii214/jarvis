@@ -13,6 +13,7 @@ import pytest
 from anthropic import beta_tool
 
 from helpers import make_paths, replace_everywhere
+from jarvis.archive import Archive
 from jarvis.cancel import CancelToken
 from jarvis.memory import Memory
 from jarvis.paths import Paths, make_folders, read_environment
@@ -93,8 +94,15 @@ class FakePc:
     def screenshot(self) -> bytes:
         raise AssertionError("no picture of the real screen in a test")
 
+    def camera_picture(self, token: CancelToken) -> bytes:
+        raise AssertionError("no test switches the camera on")
+
     def clipboard_text(self) -> str | None:
         return self.clipboard
+
+    def copy_text(self, text: str, html: str = "") -> None:
+        self.calls.append(("copy_text", text))
+        self.clipboard = text
 
     def recycle(self, path: Path) -> None:
         self.calls.append(("recycle", str(path)))
@@ -152,10 +160,11 @@ class Bench:
         self.reminders = Reminders(paths.reminders_file, lambda reminder, late: None, datetime.now)
         self.power = PowerCountdown(self.pc, self.events.append, seconds=30)
         self.library = Library(paths.skills)
+        self.archive = Archive(paths.data / "conversations")
         self.services = Services(paths=paths, pc=self.pc, approvals=self.approvals, memory=self.memory, reminders=self.reminders, power=self.power,
                                  library=self.library, runner=self.runner, builder=self.builder, emit=self.events.append, token=CancelToken(),
                                  own_files=OwnFiles(paths.data / "pages.json"), said=lambda: list(self.owner_said),
-                                 is_alone=lambda: self.is_alone)
+                                 is_alone=lambda: self.is_alone, archive=self.archive)
         self.toolbox = ToolBox(self.services)
 
     def _opened(self, card: Card) -> None:

@@ -16,6 +16,8 @@ from typing import Any
 
 import psutil
 
+from limits import PATIENCE
+
 EDGE = Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe")
 
 
@@ -118,13 +120,18 @@ class Page:
             if value.get("method") == "Runtime.bindingCalled" and self.on_binding:
                 self.on_binding(value["params"]["payload"])
 
-    def call(self, method: str, seconds: float = 20, /, **params: Any) -> dict[str, Any]:
+    def send(self, method: str, /, **params: Any) -> int:
+        """Doesn't wait for the answer. So what comes after it follows at once, however busy this PC is."""
         with self._new:
             self._last += 1
             number = self._last
         self._socket.send(json.dumps({"id": number, "method": method, "params": params}))
+        return number
+
+    def call(self, method: str, seconds: float = 20, /, **params: Any) -> dict[str, Any]:
+        number = self.send(method, **params)
         with self._new:
-            assert self._new.wait_for(lambda: number in self._answers or self._closed, seconds), f"no answer to {method}"
+            assert self._new.wait_for(lambda: number in self._answers or self._closed, seconds * PATIENCE), f"no answer to {method}"
             answer = self._answers.pop(number, None)
         if answer is None:
             raise ConnectionError(f"the page closed during {method}")
@@ -145,7 +152,7 @@ class Page:
 
     def wait(self, script: str, *args: Any, seconds: float = 30) -> Any:
         """Waits until an expression is true. Looks every 20 ms."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while True:
             value = self.run(script, *args)
             if value:
@@ -157,7 +164,7 @@ class Page:
         def found() -> dict[str, Any] | None:
             return next((e for e in self.events[after:] if e["method"] == method), None)
         with self._new:
-            assert self._new.wait_for(lambda: found() is not None, seconds), f"no {method}"
+            assert self._new.wait_for(lambda: found() is not None, seconds * PATIENCE), f"no {method}"
             event = found()
             assert event
             return event["params"]
@@ -206,7 +213,7 @@ class Page:
 
 def pages_at(port: int, seconds: float = 20, still_there: Callable[[], bool] = lambda: True) -> list[dict[str, Any]]:
     """The pages that a browser offers at its DevTools port, once there is one."""
-    until = time.monotonic() + seconds
+    until = time.monotonic() + seconds * PATIENCE
     while True:
         try:
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as answer:
@@ -253,7 +260,7 @@ class HeadlessEdge:
                                           "--disable-component-update", "--disable-default-apps", "--in-process-gpu", "--renderer-process-limit=1", "--disable-site-isolation-trials",
                                           "--disable-features=Translate,msEdgeSidebarV2,OptimizationHints", "--mute-audio", "--force-device-scale-factor=1", *more, "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         places = profile / "DevToolsActivePort"
-        until = time.monotonic() + 30
+        until = time.monotonic() + 30 * PATIENCE
         while not (port := _first_word(places)):
             if time.monotonic() > until or self._process.poll() is not None:
                 self.close()
@@ -263,7 +270,7 @@ class HeadlessEdge:
 
     def open(self, width: int = 1106, height: int = 700) -> Tab:
         request = urllib.request.Request(f"http://127.0.0.1:{self.port}/json/new?about:blank", method="PUT")
-        with urllib.request.urlopen(request, timeout=40) as answer:
+        with urllib.request.urlopen(request, timeout=40 * PATIENCE) as answer:
             page = Tab(json.load(answer)["webSocketDebuggerUrl"])
         page.call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=1, mobile=False)
         page.call("Emulation.setFocusEmulationEnabled", enabled=True)

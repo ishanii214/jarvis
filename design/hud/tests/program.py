@@ -18,6 +18,7 @@ from typing import Any
 import psutil
 
 import limits
+from limits import PATIENCE
 from devtools import Page, ScriptError, pages_at
 from fake_claude import FakeClaude
 from helpers import PROGRAM, command_line
@@ -212,7 +213,7 @@ class Program:
 
     def window(self, seconds: float = 20) -> int:
         """The handle of the window, which is there although it is hidden."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while time.monotonic() < until:
             pids = {p.pid for p in self.processes()}
             found = [handle for handle, title in self._do(lambda: windows_of(pids)) if title == "Jarvis"]
@@ -226,14 +227,14 @@ class Program:
         self.processes()
         handle, pressed = self.window(), time.monotonic()
         assert self._do(lambda: _user.PostMessageW(wintypes.HWND(handle), WM_CLOSE, 0, 0))
-        code = self.process.wait(20)
+        code = self.process.wait(20 * PATIENCE)
         return code, time.monotonic() - pressed
 
     def left(self) -> list[str]:
         """What is still running of it. The browser processes of WebView2 end by themselves, about 3 s after the window (measured)."""
-        _, alive = psutil.wait_procs(self.processes(), timeout=1)
+        _, alive = psutil.wait_procs(self.processes(), timeout=1 * PATIENCE)
         names = {p.pid: p.name() for p in alive if p.is_running()}
-        _, longer = psutil.wait_procs([p for p in alive if names.get(p.pid) == "msedgewebview2.exe"], timeout=10)
+        _, longer = psutil.wait_procs([p for p in alive if names.get(p.pid) == "msedgewebview2.exe"], timeout=10 * PATIENCE)
         return [name for pid, name in names.items() if name != "msedgewebview2.exe" or pid in {p.pid for p in longer}]
 
     @property
@@ -243,7 +244,7 @@ class Program:
 
     def page_again(self, seconds: float) -> Page:
         """The page after its process has ended. The connection to the dead one is of no use any more, so each try makes a new one."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while True:
             if self._page:
                 self._page.close()
@@ -278,8 +279,8 @@ class Program:
                 p.kill()
             except psutil.Error:
                 pass
-        psutil.wait_procs(self.processes(), timeout=5)
-        self.process.wait(5)
+        psutil.wait_procs(self.processes(), timeout=5 * PATIENCE)
+        self.process.wait(5 * PATIENCE)
 
 
 class Console:
@@ -314,7 +315,7 @@ class Console:
 
     def until(self, words: str, seconds: float = 60, after: int = 0) -> int:
         """Waits until some words have been printed. Gives back the place after them."""
-        until = time.monotonic() + seconds
+        until = time.monotonic() + seconds * PATIENCE
         while words not in self._take()[after:]:
             assert time.monotonic() < until, f"{words!r} didn't come:\n{self.text[-1500:]}"
             time.sleep(0.02)
@@ -326,7 +327,7 @@ class Console:
         self.process.stdin.flush()
 
     def end(self, seconds: float = 15) -> int:
-        code = self.process.wait(seconds)
+        code = self.process.wait(seconds * PATIENCE)
         time.sleep(0.1)
         self._take()
         return code
