@@ -695,7 +695,10 @@ def test_g03_its_name_alone(talk: Callable[..., Talk], studio: Studio) -> None:
     begins = shutting_down(j)
     said = len(output(j))
     j.hear(0.3, studio.say("Hey Jarvis."))
-    wait_until(lambda: chimes(output(j)[said:]), 15, "the chime")
+    try:
+        wait_until(lambda: chimes(output(j)[said:]), 15, "the chime")
+    except AssertionError:
+        pytest.fail(f"no chime, but {studio.words(output(j)[said:])} after {asked_since(j, begins)}")
     assert lasted(j, begins) < 28
     studio.wait_for("stays on", j, 20, said)
     assert not switched_off(j) and asked_since(j, begins) == []
@@ -979,14 +982,13 @@ def test_e09_its_own_name(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyP
     j.events.until("state", mark, 20, state="speaking")
     wait_until(lambda: len(output(j)) > 0, 20, "the beginning of the sentence")
     score[0] = 0.9
-    wait_until(lambda: j.events.find("state", mark, state="listening") is not None or j.state != "speaking", 10)
-    was_hit = j.events.find("state", mark, state="listening") is not None
-    if not hit:
-        j.events.wait(lambda: j.state != "speaking", 10, "the end of the sentence")
-        time.sleep(0.6)
-        was_hit = j.events.find("state", mark, state="listening") is not None
+    # Jarvis falls silent a moment before it shows that it listens, and after its own name nothing comes of the hit for a second.
+    j.events.wait(lambda: j.state != "speaking", 10, "the end of the sentence")
+    time.sleep(0.6)
     score[0] = 0.0
-    assert was_hit is hit
+    said_to_the_end = len(output(j)) > 2 * OUT
+    assert (j.events.find("state", mark, state="listening") is not None) is hit
+    assert not (hit and said_to_the_end), "it was interrupted"
     j.rest()
 
 
