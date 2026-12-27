@@ -158,7 +158,15 @@ class _Check:
         if not self._models.whisper:
             raise self._files_missing()
         silence = np.zeros(HEARD_RATE, np.float32)
-        found, _ = self._models.whisper.transcribe(silence, language="en", beam_size=1)
+        # As in the engine: with other temperatures than 0, Whisper guesses at random until it has made words of nothing.
+        found, _ = self._models.whisper.transcribe(
+            silence,
+            language="en",
+            beam_size=1,
+            temperature=0.0,
+            without_timestamps=True,
+            condition_on_previous_text=False,
+        )
         if any(segment.text.strip() for segment in found):
             raise _Problem("It finds words in silence.")
         return "It has found no words in a second of silence."

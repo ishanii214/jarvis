@@ -101,6 +101,8 @@ MOST_REPETITION = 2.4
 MOST_WORD_PARTS = 128
 QUIET_SECONDS = 0.3
 SILENT_MICROPHONE = 3.0
+# How often to ask Windows whether the PC is locked
+BETWEEN_LOOKS_AT_LOCK = 1.0
 # How long to wait before trying a microphone again that is gone. The time doubles with every try.
 FIRST_PAUSE = 3.0
 LONGEST_PAUSE = 60.0
@@ -215,6 +217,8 @@ class Voice:
         # In the last seconds before the PC shuts down, the owner can stop that without saying the name first.
         self.counts_down: Callable[[], bool] = lambda: False
         self.on_owner_speaks: Callable[[bool], None] = lambda speaks: None
+        # While the PC is locked the owner isn't there, and nobody else may give orders. So the microphone is closed.
+        self.is_locked: Callable[[], bool] = lambda: False
         # The owner is about to ask for something.
         self.on_called: Callable[[], None] = lambda: None
         # Takes Jarvis's own voice out of what the microphone hears. Here only its report is of interest.
@@ -241,6 +245,8 @@ class Voice:
         self._mic_has_failed = False
         self._mic_was_reopened = False
         self._mic_notice = False
+        self._pc_is_locked = False
+        self._next_look_at_lock = 0.0
         self._mic_pause = FIRST_PAUSE
         self._next_try = 0.0
         self._last_frame = 0.0
@@ -437,7 +443,10 @@ class Voice:
 
     def _look_after_mic(self) -> None:
         """Opens or closes it, whichever fits what the owner wants and what is there."""
-        may_try = self._wants_mic and self._mic_has_failed and not self._speaker.speaking
+        if time.monotonic() >= self._next_look_at_lock:
+            self._next_look_at_lock = time.monotonic() + BETWEEN_LOOKS_AT_LOCK
+            self._pc_is_locked = self.is_locked()
+        may_try = self._wants_mic and self._mic_has_failed and not self._speaker.speaking and not self._pc_is_locked
         if may_try and time.monotonic() >= self._next_try:
             self._mic_has_failed = not self._brings_sound()
         state = self._wanted_mic_state()
@@ -457,7 +466,7 @@ class Voice:
 
     def _wanted_mic_state(self) -> str:
         parts = {"vad": self._models.vad, "wake": self._models.wake}
-        if not (self._wants_mic or self._opens_once):
+        if self._pc_is_locked or not (self._wants_mic or self._opens_once):
             return "off"
         if self._mic_has_failed or any(part in self._models.failed for part in parts):
             return "unavailable"

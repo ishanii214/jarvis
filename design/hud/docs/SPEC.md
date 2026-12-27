@@ -2398,6 +2398,8 @@ With `minutes` it is only planned at first, for the time on the card, however lo
 
 Switching the mic off closes the stream at once, throws away what was being recorded and stores `mic_on` false; the setting is kept for the next start. Switching it on opens it again.
 
+While the PC is locked the stream is closed too, and what was being recorded is thrown away, because nobody but the owner may give orders. `mic_on` stays as it is, and within a second after unlocking the microphone is open again. A trial run doesn't look at the lock.
+
 Switching the voice off calls `Speaker.set_on(False)` and stores `voice_on` false; this too is kept for the next start. From then on Jarvis makes no sound at all, the chime included, and never opens the loudspeaker. Listening is not affected. Whatever waits for speech to end goes on as if it had just been heard: the `answer` window opens 0.3 s after its card, the follow-up window 0.3 s after the reply. Reminders are only shown. The engine's own sentences ("Sorry, I didn't catch that.", "Sorry, was that a yes or a no?") appear as a `hint` instead, two that belong together in one, because a second hint takes the place of the first. Switching the voice on again only affects what comes after.
 
 | Problem | What happens |

@@ -13,18 +13,28 @@ LOCKED, FULL_SCREEN, GAME, PRESENTATION = 1, 2, 3, 4
 MICROPHONES, SWITCHED_ON, IS_RECORDING = 1, 1, 1
 
 
+def is_locked() -> bool:
+    """Whether nobody is signed in at the screen: the PC is locked, its screen saver runs, or somebody else uses it."""
+    return _state_of_screen() == LOCKED
+
+
 def is_engaged() -> bool:
     return _is_screen_taken() or _is_in_call()
 
 
 def _is_screen_taken() -> bool:
-    state = ctypes.c_int()
-    if ctypes.WinDLL("shell32").SHQueryUserNotificationState(ctypes.byref(state)):
-        return False
-    if state.value == FULL_SCREEN:
+    state = _state_of_screen()
+    if state == FULL_SCREEN:
         # That may be Jarvis's own window.
         return _process_in_front() != os.getpid()
-    return state.value in (LOCKED, GAME, PRESENTATION)
+    return state in (LOCKED, GAME, PRESENTATION)
+
+
+def _state_of_screen() -> int:
+    """0 when Windows doesn't say."""
+    state = ctypes.c_int()
+    failed = ctypes.WinDLL("shell32").SHQueryUserNotificationState(ctypes.byref(state))
+    return 0 if failed else state.value
 
 
 def _process_in_front() -> int:

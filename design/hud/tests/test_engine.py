@@ -1202,6 +1202,22 @@ def test_e11_mic_off_during_a_window(bench: Callable[..., Bench]) -> None:
     wait_until(lambda: b.sent == ["open word"], 5)
 
 
+def test_a_locked_pc_hears_nothing(bench: Callable[..., Bench]) -> None:
+    b = bench()
+    open_window(b)
+    b.hear(talk("open word", 5))
+    b.voice.is_locked = lambda: True
+    wait_until(lambda: b.mic == "off" and b.ear.closed == 1, 3)
+    assert b.listening == "" and b.sent == [], "what was being recorded is thrown away"
+    time.sleep(1.5)
+    assert b.ear.opened == 1, "it stays closed for as long as the PC is locked"
+    b.voice.is_locked = lambda: False
+    wait_until(lambda: b.mic == "on" and b.ear.opened == 2, 5)
+    wait_until(lambda: b.ear.waiting, 5)
+    b.hear(quiet(14), HEY, talk("open word", 6), quiet(11))
+    wait_until(lambda: b.sent == ["open word"], 5)
+
+
 def test_e11_mic_off_while_whisper_works(bench: Callable[..., Bench]) -> None:
     b = bench()
     open_window(b)
