@@ -13,26 +13,50 @@ import threading
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import asdict
 from datetime import datetime
+from textwrap import shorten
 from typing import TYPE_CHECKING, Any
 
 from jarvis import __version__, commands, log
+from jarvis.archive import Archive
+from jarvis.attachments import ONLY_FILES, Attachments
 from jarvis.brain.cost import Meter
-from jarvis.brain.loop import Brain
+from jarvis.brain.loop import Brain, NewTalk, Planned
 from jarvis.brain.mind import connect
 from jarvis.brain.problems import problem
 from jarvis.brain.prompts import system_prompt
+from jarvis.browser.browser import Browser
+from jarvis.browser.downloads import Downloads
+from jarvis.browser.worker import WebWorker
 from jarvis.cancel import CancelToken, run_blocking
 from jarvis.commands import AtOnce, lines_to_keep, the_only_one
 from jarvis.desk.desk import Desk
+from jarvis.desk.gauges import disks
+from jarvis.desk.looks import neon_of
+from jarvis.drawing.drawings import Drawings
 from jarvis.errands import Errands
 from jarvis.events import Bus, Changes
 from jarvis.hands.link import Helper
 from jarvis.hands.worker import Worker
+from jarvis.herald import IS_THERE, Herald, Sources
 from jarvis.key import ELEVENLABS, find_key
 from jarvis.keypanel import KeyPanel
 from jarvis.language import LastLanguage, language_now, language_of
-from jarvis.lines import Line, reminder_line, say_line, spoken_reminder, when_due
+from jarvis.lines import (
+    PLAN_DONE,
+    PLAN_FAILED,
+    PLAN_MISSED,
+    WHAT_IT_SAYS,
+    Line,
+    card_line,
+    other_lines,
+    reminder_line,
+    say_line,
+    spoken_reminder,
+    when_due,
+)
+from jarvis.media.studio import Studio
 from jarvis.memory import Memory
 from jarvis.modelchoice import ModelChoice
 from jarvis.modelpanel import ModelPanel
@@ -40,7 +64,9 @@ from jarvis.packkeeper import PackKeeper
 from jarvis.pc.base import PcProblem
 from jarvis.pc.child import child_environment
 from jarvis.pc.dry_run import DryRunPc
+from jarvis.pc.engaged import is_engaged
 from jarvis.pc.windows import WindowsPc
+from jarvis.plans import Plans, about_the_job
 from jarvis.power import PowerCountdown
 from jarvis.presence import Presence
 from jarvis.reminders import Reminders
@@ -48,18 +74,22 @@ from jarvis.safety.approvals import ANSWER_FIRST, Approvals
 from jarvis.safety.levels import Level
 from jarvis.safety.urls import judge_url
 from jarvis.settings import damaged_notice, load_settings, locked_notice, save_switch, save_values
+from jarvis.sites.crew import Mode
+from jarvis.sites.service import Links, Sites
 from jarvis.skills.agents import Agents
 from jarvis.skills.builder import Builder
 from jarvis.skills.library import Library
 from jarvis.skills.runner import Runner
-from jarvis.status import StatusLine
+from jarvis.status import StatusLine, battery
 from jarvis.store import SaveError
+from jarvis.talkspanel import TalksPanel, when_text
 from jarvis.tools.apps import AppList
 from jarvis.tools.registry import Services, ToolBox
 from jarvis.tools.writing import OwnFiles
+from jarvis.viewer import OwnersBrowser
 from jarvis.voice.devices import make_loudspeaker, make_microphone
 from jarvis.voice.echo import OwnVoice
-from jarvis.voice.engine import Voice
+from jarvis.voice.engine import Voice, level_event
 from jarvis.voice.models import Models
 from jarvis.voice.problems import OPEN_PANEL
 from jarvis.voice.problems import PAGES as VOICE_PAGES
@@ -71,12 +101,15 @@ from jarvis.voice.text import SpeechFeed, is_stop, speakable, yes_or_no
 from jarvis.voicepanel import VoicePanel
 
 if TYPE_CHECKING:
+    from jarvis.attachments import Attachment
     from jarvis.brain.mind import Mind
     from jarvis.brain.problems import Problem
+    from jarvis.browser.browser import Window
     from jarvis.events import Event
     from jarvis.packed import Pack
     from jarvis.paths import Environment
     from jarvis.pc.base import Pc
+    from jarvis.plans import PlannedJob
     from jarvis.reminders import Reminder
     from jarvis.safety.approvals import Answer, By, Card
     from jarvis.store import Loaded
@@ -89,6 +122,8 @@ CLOSING_SECONDS = 3.0
 # A click that says "I have finished" often comes a little late.
 LATE_CLICK = 2.0
 LONGEST_WAIT_FOR_VOICE = 20.0
+# So much of a planned job is read out.
+LONGEST_JOB_SAID = 90
 # A remembered fact that says what to call the owner
 ADDRESS = re.compile(
     r"\b(?:call|address|refer to) (?:me|them|him|her|the owner)\b|\bto be (?:called|addressed)\b|\bsir\b|\bma'?am\b",
@@ -100,10 +135,13 @@ KEY_PAGE = "https://platform.claude.com/keys/api-keys"
 PRICE_PAGE = "https://platform.claude.com/docs/en/about-claude/pricing"
 
 TOO_LONG = "That's too long to send in one go. Save it as a file and ask me to read it."
+NEXT_FILES = "What you have attached"
+NO_SUCH_TALK = "That conversation isn't there any more."
+BEGAN_BY_ITSELF = "(A job that the owner had planned earlier. It began by itself at its time.)"
 NO_ANSWER = "No answer, so nothing was done."
 ONLY_ENGLISH = (
     "Without ElevenLabs, Jarvis can only talk in English: it understands spoken English, and reads only English aloud. "
-    "Typing in Hindi or Hinglish works, and the answer is on the screen. To talk in Hindi, set up ElevenLabs."
+    "Typing works in any language, and the answer is on the screen. To talk in Hindi or another language, set up ElevenLabs."
 )
 # Unless ElevenLabs can do it
 CANT_SPEAK = (
@@ -160,6 +198,9 @@ class App:
         self._memory = Memory(paths.memory_file)
         self._reminders = Reminders(paths.reminders_file, self._reminder_is_due, now)
         self._reminders.on_save_error = self._saving_failed
+        self._plans = Plans(paths.plans_file, now, self._begin_plan, self._plan_is_missed)
+        self._plans.on_save_error = self._saving_failed
+        self._runs_a_plan = False
         self._power = PowerCountdown(self._pc, self.bus.emit)
         self._power.on_last_seconds = self._last_seconds_begin
         # What has been said about it
@@ -169,6 +210,12 @@ class App:
         self._meter = Meter()
         self._status = StatusLine(self.bus.emit, lambda: self._meter.total)
         self._errands = Errands()
+        self._archive = Archive(paths.data / "conversations", self._errands.do, now, self._settings.keep_talks)
+        self._archive.on_save_error = self._saving_failed
+        self._talks_panel = TalksPanel(self._archive, self.bus.emit, self._errands.do, self._pc.recycle, now)
+        self._now = now
+        self._reading = Errands("attachments")
+        self._attachments = Attachments(paths, self.bus.emit, self._reading.do)
         self._apps = AppList()
         self._desk: Desk | Silent = Silent()
         if window:
@@ -177,6 +224,7 @@ class App:
                 pc=self._pc,
                 apps=self._apps,
                 reminders=self._reminders,
+                plans=self._plans,
                 power=self._power,
                 approvals=self._approvals,
                 emit=self.bus.emit,
@@ -189,8 +237,7 @@ class App:
         self._listening = ""
         self._heard_at = float("-inf")
         self._mic_on = self._settings.mic_on
-        languages = self._settings.languages
-        self._language = None if languages == "en" else LastLanguage(languages)
+        self._language = LastLanguage(self._settings.language)
         self._has_met_hindi = False
         self._hindi_notice: Changes[str] = Changes(self._show_hindi_notice, known="")
         self._cant_speak: Changes[bool] = Changes(lambda now: self._show_lack("voice", CANT_SPEAK, now), known=False)
@@ -206,14 +253,19 @@ class App:
         self._client: Mind | None = None
         self._open_client = connect
         self._make_toolbox = toolbox
+        self._sites: Sites | None = None
         self._connecting = threading.Lock()
         self._is_loaded = False
         # Between looking whether Jarvis is free and handing over a request, no other text may come in.
         self._deciding = threading.Lock()
         # What the owner has typed while a request is running. It becomes the next one.
         self._next = ""
+        self._next_files: list[Attachment] = []
         # The running request in the owner's words, and those before it whose questions it answers.
         self._said: deque[str] = deque(maxlen=REQUESTS_KEPT)
+        # Jarvis's own browser. Without a window there is none.
+        self._browser: Browser | None = None
+        self._studio = Studio(lambda line: say_line(line, language_now(self._language), self._voice.announce))
 
         self._speaker: Speaker | Silent
         self._voice: Voice | Silent
@@ -237,7 +289,26 @@ class App:
             language=self._language,
             at_once=AtOnce(self._find_app, now, self._says_sir) if at_once else None,
         )
+        self._herald = Herald(
+            paths.data / "herald.json",
+            Sources(
+                weather=lambda: self._desk.weather_for("", False)[0],
+                battery=battery,
+                disks=disks,
+                reminders=self._reminders.active,
+                idle=_idle_seconds,
+                is_engaged=is_engaged,
+            ),
+            now,
+            is_free=self._may_speak_up,
+            tell=self._speak_up,
+            over=lambda name: self.bus.emit({"type": "notice_clear", "id": name}),
+            says_sir=self._says_sir,
+            briefing=self._settings.morning_briefing,
+            warnings=self._settings.warnings,
+        )
         self.bus.subscribe(self._watch)
+        self.bus.subscribe(self._archive.listen)
 
     def _make_voice(self) -> None:
         if not self._window:
@@ -251,14 +322,15 @@ class App:
             save=self._save_values,
             emit=self.bus.emit,
             on_change=self._voices_changed,
-            shelf=Shelf(self._paths.data / "lines", {speakable(said) for said in lines_to_keep()}),
+            shelf=Shelf(self._paths.data / "lines", {*map(speakable, lines_to_keep()), *other_lines()}),
+            language=self._language,
         )
         self._speaker = Speaker(
             make_loudspeaker(self._env, own_voice),
             self._models,
             self._settings.voice_speaker,
             on_change=lambda speaking: self._show_speaking(),
-            on_level=lambda level: self.bus.emit({"type": "level", "value": level}),
+            on_level=lambda sound: self.bus.emit(level_event(sound)),
             service=self._service,
         )
         self._speaker.on_trouble = self._show_trouble
@@ -269,7 +341,7 @@ class App:
             models=self._models,
             speaker=self._speaker,
             wake_threshold=self._settings.wake_threshold,
-            send_text=lambda text, english_only=False: self.send_text(text, True, english_only),
+            send_text=lambda text, **facts: self.send_text(text, True, **facts),
             answer_card=lambda card_id, choice: self.answer_card(card_id, choice, "voice"),
             stop_everything=self.stop_everything,
             busy=lambda: self.busy,
@@ -278,11 +350,10 @@ class App:
             service=self._service,
             language=self._language,
         )
-        self._voice_panel = VoicePanel(self._env, self._service, self._speaker, self.bus.emit)
+        self._voice_panel = VoicePanel(self._env, self._service, self._speaker, self.bus.emit, self._language, self._save_values)
         if not (self._env.audio_in or self._env.audio_out):
             self._voice.own_voice = own_voice
-        if self._language:
-            self._voice.on_only_english = self._meets_hindi
+        self._voice.on_only_english = lambda: self._meets_hindi() if self._language else None
         self._voice.may_announce = lambda: not (self._brain.busy or self._key_panel.is_open)
         self._voice.knows_voice = self._knows_voice
         self._voice.still_holds = lambda text: text != self._power_line or self._power.running
@@ -290,6 +361,13 @@ class App:
         self._voice.on_owner_speaks = self._power.owner_speaks
         self._voice.on_called = self.expect
         self._power.was_called = lambda: self._voice.was_called
+
+    def use_browser[W: Window](self, make: Callable[[str, Downloads], W]) -> list[W]:
+        """For the window of the program, which makes those of Jarvis's own browser too. Before anything loads."""
+        downloads = Downloads(self._paths.downloads)
+        windows = [make(name, downloads) for name in ("work", "stage")]
+        self._browser = Browser(*windows, downloads, otherwise=OwnersBrowser(self._pc))
+        return windows
 
     # Starting and stopping
 
@@ -315,8 +393,13 @@ class App:
         # The missed ones also wait to learn whether ElevenLabs can speak. Without a key there is nothing to learn.
         if self._service.is_wanted and self._env.voice_url and find_key(self._paths, None, ELEVENLABS):
             self._waits_for_voice_until = time.monotonic() + LONGEST_WAIT_FOR_VOICE
-        for part in (self._errands, self._brain, self._reminders, self._status, self._speaker, self._voice, self._desk):
+        own = (self._errands, self._reading, self._brain, self._reminders, self._status, self._speaker, self._voice)
+        for part in (*own, self._desk):
             part.start()
+        # In a trial nobody is there to be greeted.
+        if self._window and not self._env.is_trial:
+            self._herald.start()
+            self._plans.start()
         if load:
             self.load()
 
@@ -325,15 +408,21 @@ class App:
         threading.Thread(target=self._load, name="load", daemon=True).start()
 
     def begin_stop(self) -> None:
+        self._herald.stop()
+        self._plans.stop()
         self._pack_keeper.stop()
         self._key_panel.stop()
         self._voice_panel.stop()
         self._model_panel.stop()
         self._knows_voice_key.set()
         self._brain.stop()
+        if self._sites:
+            self._sites.close()
         self._power.cancel()
         self._speaker.hush()
-        for part in (self._voice, self._speaker, self._service, self._reminders, self._status, self._errands, self._desk):
+        self._reading.stop()
+        others = (self._speaker, self._service, self._reminders, self._status, self._errands, self._desk)
+        for part in (self._voice, *others):
             part.stop()
 
     def finish_stop(self) -> None:
@@ -359,6 +448,7 @@ class App:
         files: tuple[tuple[str, str, Loaded[Any]], ...] = (
             ("file-memory", "remembered facts", self._memory.trouble),
             ("file-reminders", "reminders", self._reminders.trouble),
+            ("file-plans", "planned jobs", self._plans.trouble),
         )
         for notice_id, what, loaded in files:
             if loaded.trouble == "damaged":
@@ -421,20 +511,51 @@ class App:
             apps=self._apps,
             own_files=OwnFiles(self._paths.data / "pages.json"),
             worker=self._make_worker(),
+            archive=self._archive,
+            herald=self._herald if self._window else None,
+            plans=self._plans if self._window else None,
+            runs_a_plan=lambda: self._runs_a_plan,
+            save_values=self._save_values,
+            web=WebWorker(self._browser, **self._mind()) if self._browser else None,
+            tell=self._speech.say_line,
+            studio=self._studio,
+            sites=self._make_sites(),
+            drawings=Drawings(self._paths, is_trial=self._env.is_trial, **self._mind()),
             said=lambda: list(self._said) if self._takes_orders else [],
             is_alone=lambda: self._takes_orders and self._brain.is_alone,
         )
 
+    def _mind(self) -> dict[str, Any]:
+        """What a worker needs to ask Claude: whatever is chosen at that moment."""
+        return {
+            "client": lambda: self._client,
+            "plain": lambda: self._brain.plain,
+            "model": lambda: self._brain.model,
+            "meter": self._meter,
+        }
+
+    def _make_sites(self) -> Sites:
+        """They have a connection of their own, so that a stop in the conversation doesn't break off their work."""
+        links = Links(
+            connect=lambda: self._open_client(self._key or "", self._env.base_url),
+            mode=lambda: Mode(self._brain.model, self._brain.plain),
+            meter=self._meter,
+            announce=lambda line: say_line(line, language_now(self._language), self._voice.announce),
+            emit=self.bus.emit,
+            language=lambda: language_now(self._language),
+            is_trial=self._env.is_trial,
+            neon=lambda: neon_of(self.desk.look),
+        )
+        self._sites = Sites(self._paths, links)
+        return self._sites
+
     def _make_worker(self) -> Worker:
         environment = child_environment(self._paths, self._env.dry_run)
         return Worker(
-            client=lambda: self._client,
-            plain=lambda: self._brain.plain,
-            model=lambda: self._brain.model,
-            meter=self._meter,
             start_hand=lambda: Helper(
                 self._paths, environment, self._env.is_trial, lambda: self._approvals.open_card is not None
             ),
+            **self._mind(),
         )
 
     def _find_app(self, name: str) -> str | None:
@@ -508,11 +629,12 @@ class App:
         self._brain.expect()
 
     @_command
-    def send_text(self, text: str, spoken: bool, english_only: bool = False) -> None:
-        """english_only: the words come from a recogniser that knows no other language."""
+    def send_text(self, text: str, spoken: bool, english_only: bool = False, goes_on: bool = False) -> None:
+        """english_only: the words come from a recogniser that knows no other language. goes_on: they were said right
+        after the last request, as if that hadn't been all of it."""
         # Half a surrogate pair, which copied text may hold, can't be sent, and the conversation would be stuck with it.
         text = text.encode("utf-8", "replace").decode()
-        if not text.strip():
+        if not text.strip() and not self._attachments:
             return
         if self._language and not spoken:
             self._language.follow(text)
@@ -520,40 +642,50 @@ class App:
             self._hint(TOO_LONG)
         elif not self._key:
             self._key_panel.open()
-        elif is_stop(text):
+        elif is_stop(text, language_now(self._language)):
+            if not (self._brain.busy or self._speaker.speaking):
+                self._studio.stop()
             # In this order, because what was waiting comes back into the box that is emptied here.
             self._accept(spoken)
             self.stop_everything()
         else:
             with self._deciding:
-                self._use_text(text, spoken, english_only)
+                self._use_text(text, spoken, english_only, goes_on)
 
-    def _use_text(self, text: str, spoken: bool, english_only: bool) -> None:
+    def _use_text(self, text: str, spoken: bool, english_only: bool, goes_on: bool) -> None:
         card = self._approvals.open_card
         if card and not spoken:
-            choice = yes_or_no(text)
+            choice = yes_or_no(text, language_now(self._language))
             if choice != "unclear" and self._approvals.answer(card.id, choice, "typed"):
                 self._accept(spoken)
             else:
                 self._hint(ANSWER_FIRST)
             return
         if not spoken and (self._brain.busy or self._next):
-            self._show_next(f"{self._next}\n{text}" if self._next else text)
+            self._next_files += self._attachments.take()
+            words = [part for part in (self._next, text) if part.strip() and part != NEXT_FILES]
+            self._show_next("\n".join(words) or NEXT_FILES)
             self._accept(spoken)
             return
+        # What has been finished meanwhile needs no second part.
+        goes_on = goes_on and self._brain.give_way()
         self._brain.cancel()
         self._speaker.hush()
         self._accept(spoken)
-        self._ask(text, spoken, english_only)
+        self._ask(text, spoken, english_only, self._attachments.take(), goes_on)
         self._work_changed()
 
-    def _ask(self, text: str, spoken: bool, english_only: bool) -> None:
-        if not self._brain.has_asked:
+    def _ask(
+        self, text: str, spoken: bool, english_only: bool, files: list[Attachment], goes_on: bool = False
+    ) -> None:
+        if not (goes_on or self._brain.has_asked):
             self._said.clear()
+        self._speaker.get_ready()
         # What is that long has more likely been pasted than said, and may come from somebody else.
         self._said.append(text if len(text) <= LONGEST_OWN_WORDS else "")
-        self.bus.emit({"type": "user", "text": text, "spoken": spoken, "time": f"{datetime.now():%H:%M}"})
-        self._brain.submit(text, spoken, english_only)
+        names = {"files": [file.name for file in files]} if files else {}
+        self.bus.emit({"type": "user", "text": text, "spoken": spoken, "time": f"{datetime.now():%H:%M}"} | names)
+        self._brain.submit(text if text.strip() else ONLY_FILES, spoken, english_only, files, goes_on=goes_on)
 
     def _show_next(self, text: str) -> None:
         self._next = text
@@ -565,12 +697,25 @@ class App:
             text = self._next
             if text:
                 self._show_next("")
-                self.bus.emit({"type": "give_back", "text": text})
+                files, self._next_files = self._next_files, []
+                if files:
+                    self._attachments.give_back(files)
+                if text != NEXT_FILES:
+                    self.bus.emit({"type": "give_back", "text": text})
 
     def _accept(self, spoken: bool) -> None:
         """The page empties its box only now, so that no text is lost that Jarvis didn't take."""
         if not spoken:
             self.bus.emit({"type": "accepted"})
+
+    @_command
+    def attach(self, file_id: str, name: str, number: int, of: int, data: str) -> None:
+        """A piece of a file that goes with the owner's next message."""
+        self._attachments.add(file_id, name, number, of, data)
+
+    @_command
+    def detach(self, file_id: str) -> None:
+        self._attachments.remove(file_id)
 
     @_command
     def stop_everything(self) -> None:
@@ -641,10 +786,66 @@ class App:
         self._speaker.hush()
 
     @_command
+    def open_talks(self) -> None:
+        self._open_panel(self._talks_panel)
+
+    @_command
+    def close_talks(self) -> None:
+        self._talks_panel.close()
+
+    @_command
+    def find_talks(self, words: str) -> None:
+        self._talks_panel.find(words)
+
+    @_command
+    def delete_talk(self, talk_id: str) -> None:
+        self._talks_panel.delete(talk_id)
+
+    @_command
+    def keep_talks(self, on: bool) -> None:
+        self._talks_panel.keep(on)
+        self._save_values({"keep_talks": on})
+
+    @_command
+    def open_talk(self, talk_id: str) -> None:
+        """Goes on with an earlier conversation. The one that is running ends, and stays among the earlier ones."""
+        self._talks_panel.close()
+        if talk_id != self._archive.current:
+            self._errands.do(lambda: self._go_on_with(talk_id))
+
+    def _go_on_with(self, talk_id: str) -> None:
+        talk = self._archive.read(talk_id)
+        if not talk:
+            self._hint(NO_SUCH_TALK)
+            return
+        when = when_text(talk.changed, self._now())
+        event = {"type": "recalled", "id": talk.id, "when": when, "turns": [asdict(turn) for turn in talk.turns]}
+        texts = [f"{BEGAN_BY_ITSELF}\n{turn.text}" if turn.planned else turn.text for turn in talk.turns]
+        past = tuple((turn.who == "owner", text) for turn, text in zip(talk.turns, texts, strict=True))
+        self._give_back()
+        self._said.clear()
+        self._brain.new_conversation(NewTalk(past, when, event))
+        self._speaker.hush()
+
+    @_command
     def open_link(self, url: str) -> None:
         ruling, address = judge_url(url)
         if ruling.level != Level.BLOCK:
             self._errands.do(lambda: self._open(address))
+
+    @_command
+    def copy(self, copy_id: str, text: str, html: str) -> None:
+        """What a button "Copy" stands for. The page hears how it went."""
+
+        def copy() -> None:
+            problem = ""
+            try:
+                self._pc.copy_text(text, html)
+            except PcProblem as failed:
+                problem = str(failed)
+            self.bus.emit({"type": "copied", "id": copy_id, "problem": problem})
+
+        self._errands.do(copy)
 
     @_command
     def open_key_page(self) -> None:
@@ -673,6 +874,10 @@ class App:
     @_command
     def choose_voice(self, voice_id: str) -> None:
         self._voice_panel.choose(voice_id)
+
+    @_command
+    def choose_language(self, choice: str) -> None:
+        self._voice_panel.choose_language(choice)
 
     @_command
     def hear_voice(self, voice_id: str) -> None:
@@ -704,7 +909,7 @@ class App:
 
     # What the commands need
 
-    def _open_panel(self, panel: VoicePanel | ModelPanel) -> None:
+    def _open_panel(self, panel: VoicePanel | ModelPanel | TalksPanel) -> None:
         if self._would_be_covered():
             return
         panel.open()
@@ -715,6 +920,7 @@ class App:
     def _close_panels(self) -> None:
         self._voice_panel.close()
         self._model_panel.close()
+        self._talks_panel.close()
 
     def _open(self, address: str) -> None:
         try:
@@ -773,7 +979,8 @@ class App:
             self._give_back()
         goes_on = self._ask_next()
         self._work_changed()
-        self._voice.request_finished(spoken and ended in ("normal", "step_limit") and not goes_on)
+        is_open_for_more = spoken and ended in ("normal", "step_limit") and not goes_on
+        self._voice.request_finished(is_open_for_more, self._brain.has_asked or ended == "step_limit")
 
     def _ask_next(self) -> bool:
         """Turns what was waiting into a request, unless spoken words have gone first. After a stop it was typed since then."""
@@ -782,10 +989,13 @@ class App:
             if not text or self._brain.busy:
                 return False
             self._show_next("")
-            self._ask(text, spoken=False, english_only=False)
+            files, self._next_files = self._next_files, []
+            self._ask("" if text == NEXT_FILES else text, spoken=False, english_only=False, files=files)
         return True
 
     def _claude_failed(self, found: Problem) -> None:
+        if found.code in ("refused", "refused_again"):
+            self._archive.forget_last()
         if found.code != "bad_key":
             self._presence.problem()
             return
@@ -800,8 +1010,10 @@ class App:
         self._presence.set(card=True)
         self._brain.show_waiting(True)
         # The engine listens for the answer once this has been heard, so it has to be on its way by then.
-        self._speech.say_line(Line(card.spoken, card.spoken_hindi or card.spoken))
-        self._voice.card_opened(card)
+        self._speech.say_line(card_line(card.spoken, card.spoken_hindi))
+        # Nobody is there who could answer, so a "yes" would come from the television.
+        if not (self._runs_a_plan and self._speech.is_silent):
+            self._voice.card_opened(card)
         self._stop_changed()
 
     def _card_closed(self, card: Card, answer: Answer) -> None:
@@ -819,6 +1031,59 @@ class App:
         self.bus.emit({"type": "reminder", "id": reminder.id, "text": reminder_line(reminder.text, when).en})
         own = language_of(reminder.text) if self._language else None
         say_line(spoken_reminder(reminder.text, when), own or language_now(self._language), self._voice.announce)
+
+    def _begin_plan(self, plan: PlannedJob, is_late: bool) -> bool:
+        """The time of a planned job has come. False: Jarvis can't begin with it now."""
+        if not self._may_speak_up():
+            return False
+        is_there = _idle_seconds() <= IS_THERE and not is_engaged()
+        if plan.needs_owner and not is_there:
+            return False
+
+        def on_end(ended: str, got_nowhere: bool) -> None:
+            self._runs_a_plan = False
+            if self._plans.ended(plan, ended, got_nowhere) and not is_there and ended != "stopped":
+                self._tell_of_plan(PLAN_FAILED if ended == "problem" else PLAN_DONE, plan)
+
+        note = about_the_job(plan, self._now(), is_late, is_there)
+        with self._deciding:
+            # The owner may have asked for something meanwhile.
+            if not self._may_speak_up():
+                return False
+            if self._language:
+                self._language.follow(plan.text)
+            # What they said when they planned it is their order now. What they have said since is about something else.
+            self._said.clear()
+            self._said.extend(plan.words)
+            self._runs_a_plan = True
+            time = f"{datetime.now():%H:%M}"
+            self.bus.emit({"type": "user", "text": plan.text, "spoken": False, "time": time, "planned": True})
+            self._brain.submit(plan.text, False, planned=Planned(note, is_there, plan.is_own, on_end))
+        self._work_changed()
+        return True
+
+    def _plan_is_missed(self, plan: PlannedJob) -> None:
+        self._tell_of_plan(PLAN_MISSED, plan)
+
+    def _tell_of_plan(self, line: Line, plan: PlannedJob) -> None:
+        """As soon as the owner is there."""
+        text = WHAT_IT_SAYS.format(shorten(plan.text, LONGEST_JOB_SAID, placeholder=" …"))
+        # The voice for English can't read a Hindi text.
+        about = Line(text if language_of(plan.text) in ("en", None) else "", text)
+        when = when_due(plan.due, self._now())
+        self._herald.later(f"plan-{plan.id}", line.filled(when=when, about=about))
+
+    def _may_speak_up(self) -> bool:
+        """Jarvis has loaded, nobody is talking with it, and nothing covers the window."""
+        is_quiet = not (self._brain.busy or self._listening or self._speaker.speaking or self._would_be_covered())
+        return self.ready and bool(self._key) and is_quiet and self._knows_voice()
+
+    def _speak_up(self, name: str, line: Line, aloud: bool) -> None:
+        language = language_now(self._language)
+        self._notice(name, line.said_in(language))
+        self._brain.tell(line.said_in(language))
+        if aloud:
+            say_line(line, language, self._voice.announce)
 
     def _last_seconds_begin(self, line: Line) -> None:
         """Of something that was planned. The reply that said so was long ago."""
@@ -908,3 +1173,10 @@ class App:
 
     def _hint(self, text: str) -> None:
         self.bus.emit({"type": "hint", "text": text})
+
+
+def _idle_seconds() -> float:
+    """How long nobody has touched mouse or keyboard."""
+    from jarvis.hands.desk import last_input, seconds_since
+
+    return seconds_since(last_input())
