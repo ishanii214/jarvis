@@ -1,0 +1,14 @@
+# Read by Cloudflare Pages and Netlify. Other places ignore it, and the page protects itself without it, too.
+
+/*
+  X-Frame-Options: DENY
+  Content-Security-Policy: frame-ancestors 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: camera=(self), microphone=(self), geolocation=(self)
+
+/sw.js
+  Cache-Control: no-cache
+
+/
+  Cache-Control: no-cache

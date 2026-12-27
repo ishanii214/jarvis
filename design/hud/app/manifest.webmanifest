@@ -1,0 +1,20 @@
+{
+  "id": "./",
+  "name": "Jarvis",
+  "short_name": "Jarvis",
+  "description": "An assistant you talk to, in English, Hindi and Hinglish. It thinks with your own Claude key.",
+  "lang": "en",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#02040A",
+  "theme_color": "#02040A",
+  "categories": ["productivity", "utilities"],
+  "icons": [
+    {"src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
+    {"src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
+    {"src": "icons/maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"}
+  ]
+}
