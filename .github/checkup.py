@@ -27,6 +27,7 @@ TESTS = HUD / "tests"
 LONGEST_FILE = 40 * 60      # seconds. A single test already ends itself earlier (tests/limits.py).
 LINES_IN_LOG = 25           # of what pytest says about a failed test
 LONGEST_START = 100         # seconds. After 60, Jarvis itself writes down what it is doing.
+LINES_PRINTED = 8           # of what the test itself has printed, such as what it has measured
 MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
 # A machine of GitHub has no key and no sound, so these lines of --check say nothing about Jarvis.
 ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
@@ -150,7 +151,7 @@ def run_tests(number: int, of: int, out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     for file in share(number, of):
         with (out / f"{file.stem}.txt").open("wb") as output:
-            command = [sys.executable, "-m", "pytest", "-q", f"--junitxml={out / file.stem}.xml", str(file)]
+            command = [sys.executable, "-m", "pytest", "-q", "-o", "junit_logging=system-out", f"--junitxml={out / file.stem}.xml", str(file)]
             try:
                 code = subprocess.run(command, cwd=HUD, stdout=output, stderr=subprocess.STDOUT, timeout=LONGEST_FILE).returncode
                 ended = f"exit code {code & 0xFFFFFFFF:#x}"
@@ -158,19 +159,21 @@ def run_tests(number: int, of: int, out: Path) -> int:
                 ended = f"stopped after {LONGEST_FILE // 60} minutes"
         (out / f"{file.stem}.end").write_text(ended, encoding="utf-8")
         print(f"{file.name}: {ended}", flush=True)
-        for test, part in failures(out / f"{file.stem}.xml"):
+        for test, part, printed in failures(out / f"{file.stem}.xml"):
             print(f"    FAILED {test}: {first_line(part)}", flush=True)
             for line in (part.text or "").strip().splitlines()[-LINES_IN_LOG:]:
                 print("        " + (line if len(line) < 500 else f"{line[:300]} ... {line[-190:]}"), flush=True)
+            for line in printed.strip().splitlines()[-LINES_PRINTED:]:
+                print(f"        printed: {line[:1500]}", flush=True)
     return 0
 
 
-def failures(results: Path) -> list[tuple[str, ET.Element]]:
+def failures(results: Path) -> list[tuple[str, ET.Element, str]]:
     """The tests that failed, for the log of a part: it can be read before the other parts have ended."""
     if not results.exists():
         return []
     cases = ET.parse(results).getroot().iter("testcase")
-    return [(case.get("name", ""), part) for case in cases for part in case if part.tag in ("failure", "error")]
+    return [(case.get("name", ""), part, case.findtext("system-out") or "") for case in cases for part in case if part.tag in ("failure", "error")]
 
 
 def first_line(part: ET.Element) -> str:
