@@ -966,7 +966,7 @@ def test_e20_spoken_hindi(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyP
 # E9: its own name
 # ---------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("sentence, hit", [("I am Jarvis.", False), ("Hello.", True)])
+@pytest.mark.parametrize("sentence, hit", [("I am Jarvis.", False), ("Hello, this is a sentence that takes a few seconds.", True)])
 def test_e09_its_own_name(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyPatch, sentence: str, hit: bool) -> None:
     import openwakeword.model
     score = [0.0]
@@ -975,7 +975,7 @@ def test_e09_its_own_name(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyP
     mark = j.send(f"say {sentence}")
     wait_until(lambda: len(output(j)) > 0, 20, "the beginning of the sentence")
     score[0] = 0.9
-    wait_until(lambda: len(output(j)) > 0.5 * OUT or j.state != "speaking", 10)
+    wait_until(lambda: j.events.find("state", mark, state="listening") is not None or j.state != "speaking", 10)
     was_hit = j.events.find("state", mark, state="listening") is not None
     if not hit:
         j.events.wait(lambda: j.state != "speaking", 10, "the end of the sentence")
