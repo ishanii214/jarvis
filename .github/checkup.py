@@ -89,7 +89,11 @@ def run_tests(number: int, of: int, out: Path) -> int:
 
 
 def first_line(part: ET.Element) -> str:
-    lines = (part.get("message") or part.text or part.tag).strip().splitlines()
+    message = part.get("message") or part.text or part.tag
+    if message == "collection failure":     # pytest says why only in the text, in its last line that begins with E
+        whys = [line[1:].strip() for line in (part.text or "").splitlines() if line.startswith("E ")]
+        message = f"The file can't be loaded: {whys[-1]}" if whys else message
+    lines = message.strip().splitlines()
     return lines[0][:300] if lines else part.tag
 
 
