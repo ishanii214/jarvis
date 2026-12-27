@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import time
 import wave
 from collections.abc import Callable, Iterator
@@ -1120,7 +1121,10 @@ def test_e12_a_missing_file(talk: Callable[..., Talk], studio: Studio, tmp_path:
         name = file.relative_to(MODELS).as_posix()
         if file.is_file() and name != missing:
             (models / name).parent.mkdir(parents=True, exist_ok=True)
-            os.link(file, models / name)
+            try:
+                os.link(file, models / name)
+            except OSError:                 # the temporary folder is on another drive
+                shutil.copyfile(file, models / name)
     j = talk(own_models=True, start=False)
     j.may_fail = {"load-voice", "load-whisper", "load-wake", "load-vad"}
     from jarvis.app import App

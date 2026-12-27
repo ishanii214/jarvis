@@ -56,11 +56,7 @@ jobs:
         run: design/hud/.venv/Scripts/python.exe .github/checkup.py check "$RUNNER_TEMP/results"
       - name: Make this machine more like a PC
         shell: bash
-        run: |
-          design/hud/.venv/Scripts/python.exe .github/checkup.py animations
-          mkdir -p "$RUNNER_TEMP/tmp"       # on the drive of the repository, because some tests move files from there
-          echo "TEMP=$RUNNER_TEMP\\tmp" >> "$GITHUB_ENV"
-          echo "TMP=$RUNNER_TEMP\\tmp" >> "$GITHUB_ENV"
+        run: design/hud/.venv/Scripts/python.exe .github/checkup.py animations
       - name: Run the tests
         shell: bash
         run: design/hud/.venv/Scripts/python.exe .github/checkup.py tests ${{ matrix.part }} 6 "$RUNNER_TEMP/results"
