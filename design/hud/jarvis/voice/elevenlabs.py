@@ -28,6 +28,7 @@ import numpy as np
 from jarvis import log
 from jarvis.cancel import Cancelled, CancelToken
 from jarvis.language import letters_of
+from jarvis.tongues import ALL_VOICES_MODEL
 from jarvis.voice.devices import HEARD_RATE, SPOKEN_RATE
 from jarvis.voice.level import loudness_of
 
@@ -37,17 +38,13 @@ if TYPE_CHECKING:
 Use = Literal["speak", "hear", "voices"]
 
 LISTENING_MODEL = "scribe_v3"
-# What a recording comes with, for each value of the setting `languages`.
-LISTENED_FOR = {
-    "both": {"language_code": "hi", "secondary_language_codes": "en"},
-    "en": {"language_code": "en"},
-    "hi": {"language_code": "hi"},
-}
 SOUND_FORMAT = f"pcm_{SPOKEN_RATE}"
 
 # How long the beginning of a sentence may take: as it is made, and at the address that makes all of it first.
 STREAM_SECONDS = 3.0
 WHOLE_SECONDS = 6.0
+# The model that speaks every language thinks for longer.
+MORE_FOR_ALL_VOICES = 2.0
 NEXT_PIECE_SECONDS = 2.0
 HEARING_SECONDS = 4.0
 MORE_FOR_THE_RECORDING = 0.25
@@ -118,19 +115,22 @@ class Transcript:
     """What was said. mean and lowest say how certain the words are, 0 at best, and None if nobody can tell.
 
     language: the code that ElevenLabs gives the language, or "".
+    is_told: it had been told which language to expect, and then it only repeats that.
+    language_certainty: how certain it is of the language, 1 at best.
     """
 
     text: str
     mean: float | None
     lowest: float | None
     language: str = ""
+    is_told: bool = False
+    language_certainty: float = 1.0
 
 
 class ElevenLabs:
     """One connection for everything, which stays open for a while, so that an answer needn't wait for a new one."""
 
-    def __init__(self, key: str, url: str, languages: str = "en") -> None:
-        self._languages = languages
+    def __init__(self, key: str, url: str) -> None:
         # A header takes no other characters. With one of them it can't be a key anyway, and ElevenLabs will say so.
         self._headers = {"xi-api-key": re.sub("[^!-~]", "?", key)}
         self._url = url
@@ -153,17 +153,24 @@ class ElevenLabs:
             request.facts |= about_words(body["text"])
             yield from _as_samples(_checked_sound(request, limit))
 
-    def hear(self, samples: np.ndarray, modest: bool, token: CancelToken, seconds: float | None = None) -> Transcript:
-        """seconds: how long the answer may take."""
-        form = _listening_form(samples, modest, self._languages)
+    def hear(
+        self,
+        samples: np.ndarray,
+        modest: bool,
+        token: CancelToken,
+        seconds: float | None = None,
+        languages: dict[str, str] | None = None,
+    ) -> Transcript:
+        """seconds: how long the answer may take. languages: the fields that say which ones to expect."""
+        form = _listening_form(samples, modest, languages or {})
         limit = hearing_limit(samples) if seconds is None else seconds
         with self._ask("hear", token, "POST", "/v1/speech-to-text", **form) as request:
             request.facts["form"] = "modest" if modest else "full"
-            transcript = _read_transcript(request.whole(limit))
+            transcript = _read_transcript(request.whole(limit), is_told=bool(languages) and not modest)
             request.facts |= _about_transcript(transcript)
         return transcript
 
-    def record(self, token: CancelToken) -> Recording:
+    def record(self, token: CancelToken, languages: dict[str, str] | None = None) -> Recording:
         """Hears a recording that is still being made."""
         mark = uuid4().hex
 
@@ -173,7 +180,7 @@ class ElevenLabs:
             request.facts |= {"form": "full", "ahead": True}
             return request
 
-        recording = Recording(send, *_form_around(mark, _listening_fields(self._languages)))
+        recording = Recording(send, *_form_around(mark, _listening_fields(languages or {})), is_told=bool(languages))
         # Or its thread would wait for more sound.
         token.on_cancel(recording.finish)
         return recording
@@ -405,7 +412,10 @@ class _Request:
 class Recording:
     """One that goes to ElevenLabs while it is still being made. It is made in one thread, which also gets the words."""
 
-    def __init__(self, send: Callable[[Iterator[bytes]], _Request], before: bytes, after: bytes) -> None:
+    def __init__(
+        self, send: Callable[[Iterator[bytes]], _Request], before: bytes, after: bytes, is_told: bool = False
+    ) -> None:
+        self._is_told = is_told
         self._sound: queue.SimpleQueue[bytes | None] = queue.SimpleQueue()
         self._finished_at = 0.0
         self._answer: Transcript | ServiceProblem | Cancelled | None = None
@@ -443,7 +453,7 @@ class Recording:
     def _take_answer(self, seconds: float) -> None:
         request = self._request
         try:
-            self._answer = _read_transcript(request.whole(seconds))
+            self._answer = _read_transcript(request.whole(seconds), self._is_told)
             request.facts |= _about_transcript(self._answer)
         except (ServiceProblem, Cancelled) as ending:
             self._answer = ending
@@ -474,9 +484,10 @@ def _about_transcript(transcript: Transcript) -> dict[str, Any]:
     return certain | about_words(transcript.text)
 
 
-def speaking_limit(whole: bool) -> float:
+def speaking_limit(whole: bool, model: str = "") -> float:
     """How many seconds a sentence has from its first request to its first sound."""
-    return WHOLE_SECONDS if whole else STREAM_SECONDS
+    seconds = WHOLE_SECONDS if whole else STREAM_SECONDS
+    return seconds + MORE_FOR_ALL_VOICES if model == ALL_VOICES_MODEL else seconds
 
 
 def hearing_limit(samples: np.ndarray) -> float:
@@ -584,7 +595,7 @@ def _as_samples(pieces: Iterable[bytes]) -> Iterator[np.ndarray]:
             yield np.frombuffer(data, "<i2", count)
 
 
-def _listening_form(samples: np.ndarray, modest: bool, languages: str) -> dict[str, Any]:
+def _listening_form(samples: np.ndarray, modest: bool, languages: dict[str, str]) -> dict[str, Any]:
     raw = samples.astype("<i2").tobytes()
     if modest:
         return {"data": {"model_id": LISTENING_MODEL}, "files": {"file": ("speech.wav", _as_wav(raw), "audio/wav")}}
@@ -592,11 +603,11 @@ def _listening_form(samples: np.ndarray, modest: bool, languages: str) -> dict[s
     return {"data": _listening_fields(languages), "files": {"file": file}}
 
 
-def _listening_fields(languages: str) -> dict[str, str]:
+def _listening_fields(languages: dict[str, str]) -> dict[str, str]:
     return {
         "model_id": LISTENING_MODEL,
         "file_format": "pcm_s16le_16",
-        **LISTENED_FOR[languages],
+        **languages,
         "tag_audio_events": "false",
     }
 
@@ -621,7 +632,7 @@ def _as_wav(raw: bytes) -> bytes:
     return file.getvalue()
 
 
-def _read_transcript(body: bytes) -> Transcript:
+def _read_transcript(body: bytes, is_told: bool = False) -> Transcript:
     answer = _json(body)
     if not isinstance(answer, dict) or not isinstance(answer.get("text"), str):
         raise ServiceProblem("bad_answer", use="hear")
@@ -632,10 +643,12 @@ def _read_transcript(body: bytes) -> Transcript:
         # The spaces are among them. What stands for a cough or a laugh isn't something the owner has said.
         text = "".join(_text(entry, "text") for entry in words if entry.get("type") != "audio_event")
     language = _text(answer, "language_code")[:LONGEST_FACT]
+    sureness = answer.get("language_probability")
+    sureness = float(sureness) if isinstance(sureness, (int, float)) and 0 <= sureness <= 1 else 1.0
     certainties = [entry.get("logprob") for entry in words if entry.get("type") == "word"]
     if not certainties or not all(_is_certainty(value) for value in certainties):
-        return Transcript(text.strip(), None, None, language)
-    return Transcript(text.strip(), sum(certainties) / len(certainties), min(certainties), language)
+        return Transcript(text.strip(), None, None, language, is_told, sureness)
+    return Transcript(text.strip(), sum(certainties) / len(certainties), min(certainties), language, is_told, sureness)
 
 
 def _is_certainty(value: Any) -> bool:

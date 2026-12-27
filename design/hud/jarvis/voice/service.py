@@ -17,13 +17,15 @@ import numpy as np
 from jarvis import log
 from jarvis.cancel import Cancelled, CancelToken
 from jarvis.events import Changes
-from jarvis.language import has_devanagari
+from jarvis.language import LastLanguage, is_foreign, listened_for, words_of
+from jarvis.tongues import code_of
 from jarvis.voice.asking import Asker
 from jarvis.voice.choice import Candidate, best_voices
 from jarvis.voice.devices import HEARD_RATE
 from jarvis.voice.elevenlabs import ElevenLabs, Recording, ServiceProblem, Transcript
 from jarvis.voice.outage import Outages, Side, sides_of
 from jarvis.voice.problems import CONCERNS_BOTH, Advice, about_model, about_new_voice, advice_for
+from jarvis.voice.text import is_short_refusal
 
 if TYPE_CHECKING:
     from jarvis.events import Event
@@ -40,6 +42,10 @@ MOST_TRIED = 3
 LEAST_CLEAR = -1.0
 LEAST_SURE = -0.3
 MOST_MISSED = 3
+FEW_WORDS = 2
+# How certain it has to be of the language: of so few words, and of any
+SURE_OF_LANGUAGE = 0.9
+LEAST_SURE_OF_LANGUAGE = 0.5
 ENGLISH = ("en", "eng")
 
 
@@ -51,6 +57,7 @@ class Heard:
     words: the text without the name in front.
     is_english: what isn't, only ElevenLabs can judge.
     is_from_hindi: Whisper knows only English, and seems to have made these words of something else.
+    language: the one that ElevenLabs took it for, or "" if it had been told which one to expect.
     certainty: how certain Whisper is of the words, from 0 downwards. What ElevenLabs says of its words has been judged
     already, so there it stays 0.
     """
@@ -63,6 +70,7 @@ class Heard:
     is_english: bool = True
     is_from_hindi: bool = False
     certainty: float = 0.0
+    language: str = ""
 
 
 NO_VOICE = Candidate("", "", "")
@@ -79,12 +87,10 @@ class VoiceService:
         emit: Callable[[Event], None],
         on_change: Callable[[], None],
         shelf: Shelf | None = None,
+        language: LastLanguage | None = None,
     ) -> None:
         self._shelf = shelf
-        # With ElevenLabs the owner can talk in Hindi, too.
-        self.knows_hindi = settings.languages != "en"
-        self.sample_text = SAMPLE_WITH_HINDI if self.knows_hindi else SAMPLE
-        self._languages = settings.languages
+        self._language = language or LastLanguage(settings.language)
         self._url = env.voice_url
         self._model = settings.voice_model
         self._save = save
@@ -111,6 +117,15 @@ class VoiceService:
         self._notices_shown: dict[str, Advice] = {}
 
     # What is possible now
+
+    @property
+    def knows_hindi(self) -> bool:
+        """With ElevenLabs the owner can talk in Hindi and all the other languages, too, unless they want only English."""
+        return bool(self._language)
+
+    @property
+    def sample_text(self) -> str:
+        return SAMPLE_WITH_HINDI if self.knows_hindi else SAMPLE
 
     @property
     def can_speak(self) -> bool:
@@ -185,8 +200,8 @@ class VoiceService:
         self._tell()
 
     def _make_asker(self, key: str) -> Asker:
-        link = ElevenLabs(key, self._url, self._languages)
-        return Asker(link, self._model, lambda: self._tell_news(about_model(self._model)))
+        link = ElevenLabs(key, self._url)
+        return Asker(link, self._model, lambda model: self._tell_news(about_model(model)))
 
     def _decide(self, is_wanted: bool) -> None:
         self._decisions += 1
@@ -211,7 +226,7 @@ class VoiceService:
         sounds = []
         try:
             # What is kept for later goes with any sentence before it.
-            for sound in asker.say(voice.id, text, "" if shelf else previous, token):
+            for sound in asker.say(voice.id, text, "" if shelf else previous, token, self._language.now):
                 if shelf:
                     sounds.append(sound)
                 yield sound
@@ -228,21 +243,25 @@ class VoiceService:
     def too_slow(self) -> None:
         self._fail(self._asker, ServiceProblem("timeout"), time.monotonic())
 
-    def record(self, token: CancelToken) -> Recording | None:
-        """Begins to hear what is still being said. None: that isn't possible now."""
+    def record(self, token: CancelToken, is_answer: bool = False) -> Recording | None:
+        """Begins to hear what is still being said. None: that isn't possible now. is_answer: mostly a yes or a no."""
         with self._lock:
             asker = self._asker if self._is_ready("hear") else None
-        return asker.record(token) if asker else None
+        return asker.record(token, listened_for(self._language, is_answer)) if asker else None
 
-    def hear(self, samples: np.ndarray, token: CancelToken, ahead: Recording | None = None) -> Heard | None:
-        """ahead: what record() has got of the same recording."""
+    def hear(
+        self, samples: np.ndarray, token: CancelToken, ahead: Recording | None = None, is_answer: bool = False
+    ) -> Heard | None:
+        """ahead: what record() has got of the same recording. is_answer: mostly a yes or a no."""
         with self._lock:
             asker = self._asker if self._is_ready("hear") else None
         if not asker:
             return None
         began = time.monotonic()
         try:
-            transcript = asker.understand(samples, token, ahead)
+            transcript = asker.understand(samples, token, ahead, listened_for(self._language, is_answer))
+            if self._is_too_short(transcript):
+                transcript = self._ask_again(asker, samples, token, transcript)
         except ServiceProblem as problem:
             if problem.reason != "too_long":
                 self._fail(asker, _as_refusal(problem), began)
@@ -254,16 +273,33 @@ class VoiceService:
         self._last_was_english = heard.is_english
         return heard
 
+    def _is_too_short(self, transcript: Transcript) -> bool:
+        """Of a word or two ElevenLabs often can't tell the language, and then it hears "Huh" instead of the Hindi yes."""
+        is_free = self._language.choice == "auto" and not transcript.is_told
+        is_short = 0 < len(words_of(transcript.text)) <= FEW_WORDS
+        return is_free and is_short and transcript.language_certainty < SURE_OF_LANGUAGE
+
+    def _ask_again(self, asker: Asker, samples: np.ndarray, token: CancelToken, first: Transcript) -> Transcript:
+        """The same, but now it hears which language it has been so far."""
+        try:
+            return asker.understand(samples, token, languages=listened_for(self._language, is_answer=True))
+        except ServiceProblem:
+            return first
+
     def _judge(self, transcript: Transcript) -> Heard:
-        """Nobody could check what isn't English. So it is taken as it is, but for a yes it has to be just as certain."""
+        """Of a noise it makes words too, in any language, but then it isn't certain of them. What isn't English nobody
+        could check, so where it says nothing about that, the words are taken as they are. And a no or a stop always
+        counts there, because nothing bad can come of it."""
         has_words = any(letter.isalnum() for letter in transcript.text)
         is_english = not self.knows_hindi or (
-            transcript.language in ENGLISH and not has_devanagari(transcript.text)
+            transcript.language in ENGLISH and not any(map(is_foreign, transcript.text))
         )
-        is_doubtful = is_english and transcript.mean is not None and transcript.mean < LEAST_CLEAR
-        is_clear = has_words and not is_doubtful
+        is_doubtful = transcript.mean is not None and transcript.mean < LEAST_CLEAR
+        is_clear = has_words and (not is_doubtful or (not is_english and is_short_refusal(transcript.text)))
         is_sure = is_clear and transcript.lowest is not None and transcript.lowest >= LEAST_SURE
-        return Heard(transcript.text, is_clear, is_sure, is_english=is_english)
+        is_known = not transcript.is_told and transcript.language_certainty >= LEAST_SURE_OF_LANGUAGE
+        language = code_of(transcript.language) if is_known else ""
+        return Heard(transcript.text, is_clear, is_sure, is_english=is_english, language=language)
 
     def missed(self) -> None:
         """The last answer had no words, although there must have been some. If that goes on, it is no use."""
