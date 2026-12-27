@@ -1,0 +1,47 @@
+name: Does Jarvis start?
+
+# Starts the real Jarvis on Windows and waits for its window. It takes about two minutes, unlike the whole checkup.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "design/hud/jarvis/**"
+      - "design/hud/requirements.txt"
+      - ".github/checkup.py"
+      - ".github/workflows/jarvis-start.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: start-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: design/hud/requirements.txt
+      - name: Install what Jarvis needs
+        shell: bash
+        run: |
+          python -m venv design/hud/.venv
+          design/hud/.venv/Scripts/python.exe -m pip install -q -r design/hud/requirements.txt
+      - uses: actions/cache@v5
+        with:
+          path: design/hud/models
+          key: models-${{ hashFiles('design/hud/installer/models.json') }}
+      - name: Fetch the speech models
+        shell: bash
+        run: design/hud/.venv/Scripts/python.exe .github/checkup.py models
+      - name: Start Jarvis
+        shell: bash
+        run: design/hud/.venv/Scripts/python.exe .github/checkup.py start "$RUNNER_TEMP/results"

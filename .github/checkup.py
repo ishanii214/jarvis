@@ -2,6 +2,8 @@
 
     checkup.py models           fetches the speech models that installer/models.json names, and checks each one
     checkup.py check OUT        runs `python -m jarvis --check`
+    checkup.py start OUT        starts the real Jarvis with its window, waits for the page, and shows its logs if none comes
+    checkup.py animations       switches on the animations of Windows, which a server has off and a PC has on
     checkup.py tests N OF OUT   runs one share of all test files, each in a process of its own
     checkup.py report OUT       puts the results together as Markdown. The exit code is 1 if there are flaws.
 
@@ -15,6 +17,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import urllib.request
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -23,6 +26,7 @@ HUD = Path(__file__).resolve().parent.parent / "design" / "hud"
 TESTS = HUD / "tests"
 LONGEST_FILE = 40 * 60      # seconds. A single test already ends itself earlier (tests/limits.py).
 LINES_IN_LOG = 25           # of what pytest says about a failed test
+LONGEST_START = 100         # seconds. After 60, Jarvis itself writes down what it is doing.
 MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
 # A machine of GitHub has no key and no sound, so these lines of --check say nothing about Jarvis.
 ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
@@ -69,6 +73,63 @@ def run_check(out: Path) -> int:
         text = (late.stdout or b"").decode("utf-8", "replace") + "\nPROBLEM      The check itself    It hadn't ended after ten minutes.\n"
     print(text)
     (out / "check.txt").write_text(text, encoding="utf-8")
+    return 0
+
+
+def page_at(port: int) -> str:
+    """What the page of Jarvis's window says about itself, or nothing while there is none."""
+    try:
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2) as answer:
+            return ", ".join(f"{page['title']!r}" for page in json.load(answer) if page["type"] == "page")
+    except (OSError, ValueError):
+        return ""
+
+
+def start(out: Path) -> int:
+    """Once hidden, as the tests do it, and once as the owner sees it."""
+    import psutil
+
+    failed = 0
+    for port, hidden in ((9333, "1"), (9334, "0")):
+        root = out.resolve() / f"start-{port}"
+        root.mkdir(parents=True, exist_ok=True)
+        env = {**os.environ, "JARVIS_DRY_RUN": "1", "JARVIS_HIDDEN": hidden, "JARVIS_DATA_DIR": str(root), "JARVIS_BASE_URL": "http://127.0.0.1:9",
+               "JARVIS_AUDIO_IN": str(root / "in.wav"), "JARVIS_AUDIO_OUT": str(root / "out.wav"),
+               "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={port}"}
+        began, page = time.monotonic(), ""
+        with (root / "errors.txt").open("wb") as errors:
+            jarvis = subprocess.Popen([sys.executable, "-m", "jarvis"], cwd=HUD, env=env, stdin=subprocess.DEVNULL, stdout=errors, stderr=errors)
+            while not page and jarvis.poll() is None and time.monotonic() - began < LONGEST_START:
+                time.sleep(0.5)
+                page = page_at(port)
+            seconds = time.monotonic() - began
+            how = "hidden" if hidden == "1" else "shown"
+            print(f"{'OK' if page else 'PROBLEM'}: the window ({how}) has {f'the page {page}' if page else 'no page'} after {seconds:.0f} s, exit code {jarvis.poll()}")
+            children = psutil.Process(jarvis.pid).children(recursive=True) if jarvis.poll() is None else []
+            if not page:
+                failed = 1
+                for each in children:
+                    print("   process", each.pid, " ".join(each.cmdline())[:700])
+            for each in children:
+                each.kill()
+            jarvis.kill()
+            jarvis.wait()
+        if not page:
+            for file in (root / "errors.txt", *sorted((root / "data" / "logs").glob("*"))):
+                print(f"--- {file.name}\n{file.read_text(encoding='utf-8', errors='replace')[-12_000:]}")
+    return failed
+
+
+def animations() -> int:
+    import ctypes
+
+    ask, change, is_on = 0x1042, 0x1043, ctypes.c_int()
+    settings = ctypes.windll.user32.SystemParametersInfoW
+    settings(ask, 0, ctypes.byref(is_on), 0)
+    print("they were", "on" if is_on.value else "off")
+    settings(change, 0, ctypes.c_void_p(1), 3)
+    settings(ask, 0, ctypes.byref(is_on), 0)
+    print("they are", "on" if is_on.value else "off")
     return 0
 
 
@@ -180,6 +241,10 @@ if __name__ == "__main__":
             sys.exit(fetch_models())
         case ["check", folder]:
             sys.exit(run_check(Path(folder)))
+        case ["start", folder]:
+            sys.exit(start(Path(folder)))
+        case ["animations"]:
+            sys.exit(animations())
         case ["tests", number, of, folder]:
             sys.exit(run_tests(int(number), int(of), Path(folder)))
         case ["report", folder]:
