@@ -39,7 +39,7 @@ Agar chahiye toh main inhe ek naye folder mein rakh sakta hoon. {TALL}"""
 PANEL = {"type": "voice_panel", "open": True, "has_key": True, "hindi": True, "message": f"ElevenLabs says: {TALL}", "kind": "error", "chosen": "a",
          "voices": [{"id": "a", "name": f"अनन्या {TALL}", "about": "female, indian, soft, Hindi"}, {"id": "b", "name": "Arthur", "about": f"male, {TALL}"}]}
 FIRST = "ElevenLabs can give Jarvis a more natural voice. That needs a key from your ElevenLabs account. Without one, Jarvis keeps its built-in voice."
-AND_HINDI = ", and with it Jarvis also understands and speaks Hindi"
+AND_HINDI = ", and with it Jarvis also understands and speaks Hindi, Punjabi, Korean, German and many other languages"
 
 
 def talk() -> list[dict[str, Any]]:
@@ -124,9 +124,10 @@ def test_k17_the_check_itself_sees_what_is_cut_off(page: Page) -> None:         
 
 @pytest.mark.parametrize("which, words", [("next", "र्कीं ऊँ ट्ठ्रू हुँकार"), ("voice-name", "र्कीं ऊँ ट्ठ्रू हुँ")])
 def test_k17_the_two_boxes_that_hide_something(page: Page, tmp_path: Path, which: str, words: str) -> None:              # noqa: F811
-    """Both end in "…" when their words are too long. For that they hide what stands outside of them. With words that are short enough, the picture must be the same without that."""
+    """Both end in "…" when their words are too long. For that they hide what stands outside of them. With words that are short enough, the picture must be the same without that.
+    What lies behind moves all the time, so it is hidden here, and the colour may change by a shade that nobody can see."""
     send(page, {"type": "voice_used", "text": f"Voice: {words}", "can_open": True} if which == "voice-name" else {"type": "next", "text": words}, state("idle"))
-    page.run('document.head.append(Object.assign(document.createElement("style"), {textContent: "* { animation: none !important; transition: none !important }"}))')
+    page.run('document.head.append(Object.assign(document.createElement("style"), {textContent: "* { animation: none !important; transition: none !important } canvas { visibility: hidden !important }"}))')
     pictures = []
     for overflow in ("hidden", "visible"):
         page.run("(id, how) => { document.getElementById(id).style.overflow = how; }", which, overflow)
@@ -136,7 +137,8 @@ def test_k17_the_two_boxes_that_hide_something(page: Page, tmp_path: Path, which
     left, top, right, bottom, cut = page.run("""id => { const e = document.getElementById(id), r = e.getBoundingClientRect();
       return [r.left - 12, r.top - 12, r.right + 12, r.bottom + 12, e.scrollWidth > e.clientWidth]; }""", which)
     area = (max(0, round(left)), round(top), round(right), min(pictures[0].height, round(bottom)))
-    assert not cut and ImageChops.difference(pictures[0].crop(area), pictures[1].crop(area)).getbbox() is None
+    seen = ImageChops.difference(pictures[0].crop(area), pictures[1].crop(area)).point(lambda shade: shade if shade > 2 else 0)
+    assert not cut and seen.getbbox() is None
 
 
 def test_k17_every_letter_has_a_font(page: Page) -> None:                                                                # noqa: F811
@@ -216,7 +218,7 @@ def live(edge: HeadlessEdge, talker: Callable[..., Talker], tmp_path: Path) -> I
 @pytest.mark.parametrize("languages", ["both", "hi", "en"])
 def test_k18_the_panel_follows_the_setting(live: Callable[..., LivePage], eleven: FakeElevenLabs, languages: str) -> None:
     """With only English chosen, everything stays as it was in feature 1."""
-    p = live(voice_key=None, settings=CHOSEN | {"languages": languages})
+    p = live(voice_key=None, settings=CHOSEN | {"language": languages})
     page, j = p.page, p.jarvis                                                                                           # noqa: F811
     page.wait('document.body.dataset.state === "idle"', seconds=60)
     page.click("#voice-name")
@@ -230,3 +232,19 @@ def test_k18_the_panel_follows_the_setting(live: Callable[..., LivePage], eleven
     page.key("Enter")
     page.wait("words => [...document.querySelectorAll('#log *')].filter(e => !e.children.length && e.textContent.includes(words)).length >= 2", TALL, seconds=30)
     assert TALL in json.dumps(j.bodies[-1]["messages"][-1], ensure_ascii=False) and eleven.requests == []
+
+
+def test_the_owner_chooses_a_language_in_the_window(live: Callable[..., LivePage], eleven: FakeElevenLabs) -> None:
+    p = live(settings=CHOSEN | {"language": "auto"})
+    page, j = p.page, p.jarvis                                                                                           # noqa: F811
+    page.wait('document.body.dataset.state === "idle"', seconds=60)
+    page.click("#voice-name")
+    page.wait('document.getElementById("voice-language").checkVisibility() && document.getElementById("voice-language").options.length > 40', seconds=30)
+    names = page.run('[...document.getElementById("voice-language").options].map(row => row.textContent)')
+    assert page.run('document.getElementById("voice-language").value') == "auto" and names[0].startswith("Any language")
+    assert page.run('[...document.querySelectorAll("#voice-language optgroup")].map(group => group.label)') == ["India", "World"]
+    assert {"Punjabi – ਪੰਜਾਬੀ", "Haryanvi – हरियाणवी", "Korean – 한국어", "German – Deutsch", "Japanese – 日本語"} <= set(names)
+    page.run('(() => { const list = document.getElementById("voice-language"); list.value = "ko"; list.dispatchEvent(new Event("change")); })()')
+    page.wait('document.getElementById("voice-status").textContent.includes("Korean")', seconds=30)
+    j.events.wait(lambda: json.loads(j.app._paths.settings_file.read_text(encoding="utf-8"))["language"] == "ko", 5, "the choice in the file")
+    assert page.run('document.getElementById("voice-language").value') == "ko"

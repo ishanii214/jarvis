@@ -106,6 +106,22 @@ def test_what_a_site_keeps_is_asked_about(kind: str, name: str, heading: str, sa
         assert result(replace(asked, address=""), view) == "open", "a program of this PC"
 
 
+@pytest.mark.parametrize(("kind", "name", "address", "says", "does"), [
+    ("link", "Buy", "https://example.com/", "open", "unknown"), ("link", "ORDER", "https://example.com/", "open", "unknown"),
+    ("link", "खरीदें", "https://example.com/", "open", "unknown"), ("link", "Order online", "https://example.com/", "open", "open"),
+    ("link", "Buy", "https://example.com/", "pay", "pay"), ("link", "Buy now", "https://example.com/", "open", "pay"),
+    ("link", "Pay now", "https://example.com/", "open", "pay"), ("link", "Place order", "https://example.com/", "open", "pay"),
+    ("button", "Buy", "https://example.com/", "open", "pay"), ("menu item", "Buy", "https://example.com/", "open", "pay"), ("link", "Buy", "", "open", "pay"),
+])
+def test_a_link_into_a_shop_is_asked_about_and_paying_stays_impossible(kind: str, name: str, address: str, says: str, does: str) -> None:
+    asked = replace(c(2, kind, name), address=address)
+    view = page(c(1, "heading", "Shoes"), asked)
+    assert judge_step(asked, view, says)[0] == does                                                            # type: ignore[arg-type]
+    if address and kind == "link":
+        inside = replace(asked, dialog=3)
+        assert judge_step(inside, page(c(3, "dialog", "Your cart"), inside), says)[0] == ("pay" if name != "Order online" else "open")  # type: ignore[arg-type]
+
+
 @pytest.mark.parametrize(("name", "value", "site", "is_one_line", "is_private"), [
     ("Code", "port = 8080\nrun()", "https://example.com/", False, False), ("कोड", "x = 1", "https://example.com/", False, False),
     ("Code", "482913", "https://example.com/", True, True), ("Code", "Your code is 482913", "https://example.com/", False, True),

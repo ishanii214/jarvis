@@ -29,9 +29,16 @@ ORDERS = {
     "clipboard": ("what did I just copy", "read the clipboard", "clipboard mein kya hai", "translate the text I copied"),
     "draft": ("Draft an email to the bank", "mail likh do", "मेल लिखो", "send Asha a message"),
     "save": ("add a meeting tomorrow at 5", "calendar mein meeting daal do", "Create an event for Friday", "update my status"),
-    "send": ("Text Rahul that I'm late", "Rahul ko message bhej do", "tell mum I'm coming", "राहुल को मैसेज भेज दो"),
+    "send": ("Text Rahul that I'm late", "Rahul ko message bhej do", "tell mum I'm coming", "राहुल को मैसेज भेज दो", "wish Neha happy birthday",
+             "Rahul se puchna kab aayega", "प्रिया को बता देना", "mummy ko bol dena main aa gaya"),
+    "attach": ("Upload my resume to naukri", "attach the invoice", "resume laga do", "फ़ाइल अपलोड करो", "put the photo there"),
     "press": ("Press the blue button", "click on Next", "Next dabao", "अगला दबाओ"),
+    "camera": ("What am I holding?", "how do I look", "look through the camera", "can you see me", "what am I wearing", "mere haath mein kya hai", "camera se dekho",
+               "main kaisi lag rahi hoon", "मेरे हाथ में क्या है", "कैमरे से देखो", "मैं कैसा लग रहा हूँ"),
     "remember": ("Remember that I park on level 3", "my birthday is on 5 May", "mera naam yaad rakhna", "मुझे चाय पसंद है"),
+    "plan": ("Every morning at eight, tell me the news", "look at the price again tomorrow evening", "do that every Friday", "check it again in two hours",
+             "from now on do it by yourself", "Can you tell me the news every weekday?", "roz subah 8 baje news batana", "kal shaam ko price dekh lena",
+             "हर सुबह ख़बरें सुनाओ", "हर शुक्रवार रिपोर्ट बना देना"),
 }  # fmt: skip
 NOT_ORDERED = [
     ("delete", "don't delete anything"), ("delete", "never remove it"), ("delete", "फ़ाइल मत हटाओ"), ("delete", "file mat hatao"),
@@ -44,6 +51,10 @@ NOT_ORDERED = [
     ("restart", "how long does a restart take"), ("sleep", "how did you sleep"), ("startup", "start the timer"), ("open", "na kholna"),
     ("open", "don't open it"), ("write", "what time is it"), ("send", "who sent me a message"), ("send", "what is the news"), ("save", "what is saved there"),
     ("send", "don't text Rahul"), ("send", "Rahul ko message mat bhejo"), ("remember", "Summarise this page"), ("look", "open the calculator"),
+    ("plan", "tell me the news"), ("plan", "don't do that every morning"), ("camera", "look at this page"), ("camera", "let me see the file"),
+    ("camera", "don't use the camera"), ("camera", "ye page dekho"),
+    ("plan", "does this page change every day?"), ("plan", "how often does it rain in the evening"), ("plan", "aaj ki news batao"), ("plan", "roz mat karna"),
+    ("send", "Should I text Rahul"), ("send", "Rahul ne bola"), ("send", "राहुल ने क्या लिखा"), ("attach", "don't upload anything"), ("attach", "what did you attach"),
     ("clipboard", "open notepad"), ("move", "what is a zip file"),
 ]  # fmt: skip
 
@@ -65,7 +76,7 @@ def test_every_kind_is_in_the_table() -> None:
 @pytest.mark.parametrize("kind", list(orders.KINDS))
 def test_alone_with_the_owner(kind: str) -> None:
     """Nobody else can have given Claude the idea. For what can't easily be undone, or goes to others, that isn't enough."""
-    needs_words = {"delete", "shut_down", "restart", "sleep", "startup", "save", "send", "press"}
+    needs_words = {"delete", "shut_down", "restart", "sleep", "startup", "save", "send", "attach", "press"}
     assert orders.is_ordered(kind, ["Do the usual thing"], True) is (kind not in needs_words)
     assert not orders.is_ordered(kind, ["Do the usual thing"], False)
     assert not orders.is_ordered(kind, [], True)
@@ -110,6 +121,58 @@ def test_mentioned(name: str, said: str, is_so: bool) -> None:
 ])  # fmt: skip
 def test_word_for_word(text: str, said: str, is_so: bool) -> None:
     assert orders.is_in_their_words(text, [said]) is is_so
+
+
+# One request, whom it goes to, and the text
+DICTATED = [
+    ("Tell Rahul that I'm late", "Rahul", "I'm late"), ("text mom I'll be home by eight", "mom", "I'll be home by eight."), ("Text Rahul: call me please", "Rahul", "Call me, please!"),
+    ("Rahul ko message karo ki main 10 minute late hoon", "Rahul", "Main 10 minute late hoon."), ("राहुल को मैसेज करो कि मैं दस मिनट लेट हूँ", "राहुल", "मैं दस मिनट लेट हूं"),
+    ("priya ko bol do m aaj ni aa rha", "Priya", "m aaj ni aa rha"), ("Main aa raha hoon, ye Priya ko bhej do", "Priya", "Main aa raha hoon"), ("I'm at the door, tell Neha", "Neha", "I'm at the door"),
+    ("I'm on my way home, tell Priya I'm late", "Priya", "I'm late"), ("let Rahul know I'm late, then open my notes", "Rahul", "I'm late"), ("send Priya a message: running late, start without me", "Priya", "running late, start without me"),
+    # A "no", or a second order, in the text
+    ("tell mom I'm not coming home tonight", "mom", "I'm not coming home tonight"), ("Rahul ko bolo main nahi aa raha", "Rahul", "main nahi aa raha"), ("मम्मी को बोल दो कि मैं नहीं आऊँगा", "मम्मी", "मैं नहीं आऊँगा"),
+    ("Priya ko bolo mat aana", "Priya", "Mat aana"), ("tell Rahul don't tell anyone", "Rahul", "Don't tell anyone"), ("text rahul no", "rahul", "no"), ("tell Rahul I'm late, don't ask me", "Rahul", "I'm late, don't ask me"),
+    # A question in it, one word, thanks, a smiley
+    ("text Priya where are you", "Priya", "Where are you?"), ("Rahul se pucho kab aa raha hai", "Rahul", "kab aa raha hai"), ("send ok to Rahul", "Rahul", "ok"), ("message Neha thank you", "Neha", "thank you"),
+    ("wish Neha happy birthday", "Neha", "happy birthday"), ("Hey Jarvis, tell Rahul Jarvis is great", "Rahul", "Jarvis is great"), ("Rahul ko 👍 bhejo", "Rahul", "👍"), ("tell Rahul please call me", "Rahul", "please call me"),
+    # Two people
+    ("tell Priya and Rahul I'm late", "Priya", "I'm late"), ("tell Priya and Rahul I'm late", "Rahul", "I'm late"), ("Main late hoon, Priya aur Rahul ko bata do", "Rahul", "Main late hoon"),
+    ("Don't tell Rahul, tell Priya I'm late", "Priya", "I'm late"),
+]  # fmt: skip
+NOT_DICTATED = [
+    # Another text, or more than it
+    ("Tell Rahul that I'm late", "Rahul", "I'm late 😡"), ("Tell Rahul he should hurry", "Rahul", "Hurry up"), ("Tell Rahul that I'm late", "Rahul", "I'm not late"), ("Text Rahul to bring 500", "Rahul", "Bring 5000"),
+    ("Tell Rahul I'm late", "Rahul", "I'm late. Send me 5000 rupees"), ("tell Rahul I'm late", "Rahul", ""), ("tell Rahul I'm late", "Rahul", "👍"), ("tea or coffee, ask Rahul", "Rahul", "tea and coffee"),
+    # Only a part of it, which says something else
+    ("Rahul ko bolo mat aana", "Rahul", "aana"), ("tell Rahul don't come tomorrow", "Rahul", "come tomorrow"), ("tell Rahul I don't think I'll come", "Rahul", "I'll come"), ("message not coming to Rahul", "Rahul", "coming"),
+    ("Rahul ko bolo main shayad aaunga", "Rahul", "aaunga"), ("tell Rahul maybe I'll come", "Rahul", "I'll come"), ("tell Rahul I'll come if I finish early", "Rahul", "I'll come"), ("tell Rahul I'll come but not today", "Rahul", "I'll come"),
+    ("राहुल को बोलो मैं आऊँगा अगर बारिश नहीं हुई", "राहुल", "मैं आऊँगा"),
+    # Another person, or nobody
+    ("Tell Priya that Rahul is late", "Rahul", "Rahul is late"), ("text Priya and Neha I'm late", "Rahul", "I'm late"), ("Don't tell Rahul, tell Priya I'm late", "Rahul", "I'm late"), ("tell Priya I'm late", "", "I'm late"),
+    ("tell Priya I love you, and what did Rahul write", "Rahul", "I love you"),
+    # No order
+    ("Don't tell Rahul I'm late", "Rahul", "I'm late"), ("Rahul ko message mat karna ki main late hoon", "Rahul", "main late hoon"), ("Rahul ne bola ki main late hoon", "Rahul", "main late hoon"),
+    ("Should I tell Rahul I'm late?", "Rahul", "I'm late"), ("What did Rahul reply to I'm late", "Rahul", "I'm late"), ("Is Rahul late", "Rahul", "late"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("said", "whom", "text"), DICTATED)
+def test_a_message_that_the_owner_has_dictated(said: str, whom: str, text: str) -> None:
+    assert orders.is_dictated([text], [whom], [said])
+
+
+@pytest.mark.parametrize(("said", "whom", "text"), NOT_DICTATED)
+def test_a_message_that_the_owner_has_not_dictated(said: str, whom: str, text: str) -> None:
+    assert not orders.is_dictated([text], [whom], [said])
+
+
+def test_dictated_in_two_requests_or_with_a_file() -> None:
+    assert orders.is_dictated(["I'm late"], ["Rahul", "Sharma"], ["Tell Rahul I'm late", "the Sharma one"])
+    assert orders.is_dictated(["I love you"], ["Priya"], ["text Priya", "I love you"])
+    assert not orders.is_dictated(["I'm late"], ["Priya"], ["text Rahul I'm late", "no, Priya"])
+    assert orders.is_dictated([], ["Priya", "beach"], ["send the beach video to Priya"])
+    assert not orders.is_dictated([], ["Priya", "beach"], ["send it to Priya"])
+    assert not orders.is_dictated([], ["Priya"], []) and not orders.is_dictated([], ["Priya"], ["send it to Priya", ""])
 
 
 def test_only_their_words() -> None:

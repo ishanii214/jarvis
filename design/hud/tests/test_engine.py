@@ -177,6 +177,9 @@ class Mouth:
     def set_on(self, on: bool) -> None:
         self.on = on
 
+    def get_ready(self) -> None:
+        pass
+
     def hush(self) -> None:
         self.speaking, self.current = False, ""
         self.log.append(("hush",))

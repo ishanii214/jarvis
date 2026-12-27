@@ -9,10 +9,11 @@ from collections.abc import Callable
 import numpy as np
 import pytest
 
-from fake_elevenlabs import LISTENS_FOR, FakeElevenLabs
+from fake_elevenlabs import FakeElevenLabs
 from talking import CALL, FRAME, IN_ENGLISH, LANGUAGES, Talker
 
-FULL = {"model_id": "scribe_v3", "file_format": "pcm_s16le_16", "tag_audio_events": "false"} | LISTENS_FOR[LANGUAGES]
+FULL = {"model_id": "scribe_v3", "file_format": "pcm_s16le_16", "tag_audio_events": "false"} | {
+    "both": {"language_code": "hi", "secondary_language_codes": "en"}, "en": {"language_code": "en"}}[LANGUAGES]
 YES_OR_NO = "Sorry, was that a yes or a no?"
 HERE = f"listens on this PC{IN_ENGLISH}"
 FOR_NOW = "for now. It tries again by itself."
@@ -286,4 +287,5 @@ def test_h16_a_cough(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> N
     j.hear(20, CALL, 12, j.speech(1), 90)
     at = j.events.until("state", 0, 10, state="listening")
     j.events.until("state", at, 15, state="idle")
-    assert eleven.of("hear") == [] and j.whisper.recordings == []
+    # It goes out while it is still being said, before anybody can know that it is no word. Nothing comes of it.
+    assert len(eleven.of("hear")) <= 1 and j.whisper.recordings == [] and j.calls == []

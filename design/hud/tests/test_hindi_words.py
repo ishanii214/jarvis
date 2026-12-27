@@ -43,7 +43,8 @@ def ends_of(line: str) -> list[str]:
 
 @pytest.mark.parametrize("line", questions())
 def test_k03_no_question_answers_itself(line: str) -> None:
-    may_say_no = any(name in line for name in ("नहीं फ़ोल्डर", "नहीं नाम", "stop"))         # what a folder or a skill is called; a no does no harm
+    # What a folder, a skill, a page, a file or an app is called; a no does no harm
+    may_say_no = any(name in line for name in ("नहीं फ़ोल्डर", "नहीं नाम", "नहीं कहीं", "नहीं से", "नहीं में", "stop"))
     for heard in ends_of(line):
         assert not is_stop(heard) and yes_or_no(heard) in (("unclear", "no") if may_say_no else ("unclear",)), heard
 
@@ -473,15 +474,15 @@ def test_k16_a_late_reminder_is_read_with_words() -> None:
 def test_k17_the_setting(tmp_path: Path) -> None:
     file = tmp_path / "settings.json"
     settings, notices = load_settings(file)
-    assert settings == Settings() and settings.languages == "both" and notices == [] and json.loads(file.read_text(encoding="utf-8"))["languages"] == "both"
-    for languages in ("both", "en", "hi"):
-        file.write_text(json.dumps({"languages": languages}))
-        assert load_settings(file) == (Settings(languages=languages), [])
+    assert settings == Settings() and settings.language == "auto" and notices == [] and json.loads(file.read_text(encoding="utf-8"))["language"] == "auto"
+    for language in ("auto", "both", "en", "hi", "pa", "ko"):
+        file.write_text(json.dumps({"language": language}))
+        assert load_settings(file) == (Settings(language=language), [])
     for wrong in ("xx", "EN", "", None, ["hi"], {}, True, 1, "hi,en"):
-        file.write_text(json.dumps({"languages": wrong}))
+        file.write_text(json.dumps({"language": wrong}))
         settings, [(_, text)] = load_settings(file)
-        assert settings.languages == "both" and text == "In data\\settings.json, languages isn't valid. Jarvis uses both instead.", wrong
-        assert json.loads(file.read_text()) == {"languages": wrong}, "the file stays as it is"
+        assert settings.language == "auto" and text == "In data\\settings.json, language isn't valid. Jarvis uses auto instead.", wrong
+        assert json.loads(file.read_text()) == {"language": wrong}, "the file stays as it is"
 
 
 SECRET = [
@@ -555,7 +556,7 @@ def test_k17_fonts() -> None:
     """In every list of names, the font for Hindi stands before the last, general one."""
     css = (PROGRAM / "jarvis" / "ui" / "page.css").read_text(encoding="utf-8")
     lists = re.findall(r"[^:;{}]*,\s*(?:sans-serif|serif|monospace|system-ui)\s*(?=[;}])", css)
-    assert len(lists) == 3, lists
+    assert len(lists) == 4, lists
     for names in lists:
         *_, hindi_font, general = [name.strip() for name in names.split(",")]
         assert hindi_font == '"Nirmala UI"' and '"' not in general, names
@@ -570,7 +571,7 @@ def test_section_12_the_readme() -> None:
     readme = (PROGRAM / "README.md").read_text(encoding="utf-8")
     block = HINDI.split("```markdown\n", 1)[1].split("\n```", 1)[0]
     assert readme.count(block) == 1 and readme.count("## Hindi and Hinglish") == 1
-    assert "What Jarvis listens for: `both`, `en` or `hi`. Choose one if it often takes one language for the other." in readme
+    assert "What Jarvis listens for: `auto` is any language, `both` is Hindi and English, `en` only English." in readme
     headings = re.findall(r"^## (.+)$", readme, re.M)
     assert "ElevenLabs" in headings[headings.index("Hindi and Hinglish") - 1]
 

@@ -31,8 +31,8 @@ SORRY, WHICH = "Sorry, I didn't catch that.", "Sorry, was that a yes or a no?"
 STAYS_ON, KNOWS = "I didn't catch that, so the PC stays on.", "I only understand spoken English right now."
 COPIED = ("I'd need to read what you last copied. Shall I?", nfc(hindi("`look_at_screen`", 1)))
 A_SCRIPT = ("I'd need to run a small script for that. Shall I?", nfc(hindi("`run_powershell`")))
-NOTICE = ("Without ElevenLabs, Jarvis can only talk in English: it understands spoken English, and reads only English aloud. Typing in Hindi or Hinglish works, and the answer is "
-          "on the screen. To talk in Hindi, set up ElevenLabs.")
+NOTICE = ("Without ElevenLabs, Jarvis can only talk in English: it understands spoken English, and reads only English aloud. Typing works in any language, and the answer is "
+          "on the screen. To talk in Hindi or another language, set up ElevenLabs.")
 FULL = {"model_id": "scribe_v3", "file_format": "pcm_s16le_16", "tag_audio_events": "false"}
 LISTENS_FOR = {"both": {"language_code": "hi", "secondary_language_codes": "en"}, "en": {"language_code": "en"}, "hi": {"language_code": "hi"}}
 ANSWER_FIRST = "Answer the card first: type yes or no, or press Esc for no."
@@ -163,7 +163,7 @@ def given(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, ...]]:
 
 @pytest.mark.parametrize("languages", LISTENS_FOR)
 def test_k07_what_elevenlabs_listens_for(talker: Callable[..., Talker], eleven: FakeElevenLabs, languages: str) -> None:
-    j = talker(settings=CHOSEN | {"languages": languages}).ready()
+    j = talker(settings=CHOSEN | {"language": languages}).ready()
     # The ज़ of the third one is one sign, that of the fourth two. Both have to stay as they are.
     for words in ("Chrome खोलो", "Spotify बंद करो, और 7 बजे उठा देना।", "\u095bरा calculator खोलो", "\u091c\u093cरा calculator खोलो", "Open Chrome, please."):
         eleven.hears(words)
@@ -199,7 +199,7 @@ def test_k06_typed_words_and_a_second_opinion(talker: Callable[..., Talker], ele
 
 @pytest.mark.parametrize("languages, source", [("both", "Input: spoken, English only"), ("hi", "Input: spoken, English only"), ("en", "Input: spoken")])
 def test_k06_words_from_whisper(talker: Callable[..., Talker], languages: str, source: str) -> None:
-    j = talker(voice_key=None, settings=CHOSEN | {"languages": languages}).ready("Voice: built-in")
+    j = talker(voice_key=None, settings=CHOSEN | {"language": languages}).ready("Voice: built-in")
     j.whisper.words.append("what time is it")
     assert asked(j, ask(j)) == ("what time is it", source)
     silence(j)
@@ -404,15 +404,12 @@ def test_k10_other_outages(talker: Callable[..., Talker], eleven: FakeElevenLabs
 # ---------------------------------------------------------------------------------------------------------------------
 
 def test_k11_words_that_it_isnt_sure_of(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:
-    """Nobody else could check them, and Claude copes with a wrong word."""
+    """A noise becomes words in Hindi, too, and nobody has said those. Nobody else could check them, either."""
     j = talker().ready()
     eleven.plan("hear", "hindi_unsure")
-    assert asked(j, ask(j)) == ("क्या हुआ", "Input: spoken") and j.whisper.recordings == []
-    silence(j)
-    # So they are the last language, too.
-    eleven.plan("hear", "hindi_silence")
-    ask(j)
-    until_said(j, nfc(NOT_HEARD))
+    mark = ask(j)
+    until_said(j, SORRY)
+    assert j.events.find("user", mark) is None and j.whisper.recordings == [] and j.calls == []
     silence(j)
 
 
@@ -688,7 +685,7 @@ def test_k15_cards_follow_the_last_language(jarvis: Callable[..., Jarvis], given
 
 def test_k15_hindi_for_good(jarvis: Callable[..., Jarvis], given: list[tuple[str, ...]]) -> None:
     """The owner has chosen Hindi in the settings. So it is Hindi from the first line on, whatever they type."""
-    j = jarvis(settings={"languages": "hi"})
+    j = jarvis(settings={"language": "hi"})
     j.answer = "no"
     for typed in ("", "What is the time in Delhi now?"):
         if typed:
@@ -793,8 +790,8 @@ def test_k15_only_english_said_in_hindi(talker: Callable[..., Talker], eleven: F
     j.wait_until_silent()
     silence(j)
     assert in_order(j, since) == [(nfc(NOT_HEARD), "hi"), (nfc(ONLY_ENGLISH), "hi")]
-    ask(j)
-    until_said(j, nfc(NOT_HEARD), 2)
+    # Jarvis has kept the sound of this sentence, so ElevenLabs isn't asked for it again.
+    j.events.until("state", ask(j), 20, state="speaking")
     j.events.quiet(0.5)
     silence(j)
     assert aloud(j).count(nfc(ONLY_ENGLISH)) == 1 and j.piper.texts == [], "once is enough"
@@ -887,7 +884,7 @@ def said_and_shown(j: Talker, eleven: FakeElevenLabs, late: bool, languages: str
 @pytest.mark.parametrize("languages", ["both", "hi"])
 def test_k16_reminders_with_elevenlabs(talker: Callable[..., Talker], eleven: FakeElevenLabs, late: bool, languages: str) -> None:
     """Late, as after the PC has slept."""
-    j = talker(settings=CHOSEN | {"languages": languages}).ready()
+    j = talker(settings=CHOSEN | {"language": languages}).ready()
     due, *_ = when(late)
     for text in REMINDERS:
         j.app._reminders.add(text, due, "none")
@@ -898,7 +895,7 @@ def test_k16_reminders_with_elevenlabs(talker: Callable[..., Talker], eleven: Fa
 def test_k16_reminders_missed_while_jarvis_was_off(talker: Callable[..., Talker], eleven: FakeElevenLabs, tmp_path: Path, languages: str) -> None:
     """At a start they are due before ElevenLabs is ready. The owner has chosen its voice, and should hear them as at any other time."""
     write_reminders(tmp_path / "one" / "root", when(late=True)[0])
-    said_and_shown(talker(settings=CHOSEN | {"languages": languages}), eleven, True, languages)
+    said_and_shown(talker(settings=CHOSEN | {"language": languages}), eleven, True, languages)
 
 
 def test_k16_missed_reminders_wait_20_seconds_at_most(talker: Callable[..., Talker], eleven: FakeElevenLabs, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -940,11 +937,11 @@ def test_k16_reminders_without_it(talker: Callable[..., Talker], tmp_path: Path,
 # ---------------------------------------------------------------------------------------------------------------------
 
 def test_k18_everything_jarvis_says_is_english(jarvis: Callable[..., Jarvis], given: list[tuple[str, ...]]) -> None:
-    j = jarvis(settings={"languages": "en"})
+    j = jarvis(settings={"language": "en"})
     j.answer = "no"
     for typed in ("say kya haal hai", "आवाज़ कम करो", "ok"):
         j.ask(typed)
-        for call, english in ((CLIPBOARD, COPIED[0]), (SCRIPT, LOOK)):
+        for call, english in ((CLIPBOARD, COPIED[0]), (SCRIPT, "I'd need to run a small script for that. Shall I?")):
             since = len(given)
             j.ask(call, spoken=True)
             assert given[since] == (english,)
@@ -955,7 +952,7 @@ def test_k18_everything_jarvis_says_is_english(jarvis: Callable[..., Jarvis], gi
 
 
 def test_k18_with_elevenlabs(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:
-    j = talker(settings=CHOSEN | {"languages": "en"}).ready()
+    j = talker(settings=CHOSEN | {"language": "en"}).ready()
     last_is_hindi(j)
     # An answer in Hindi is still said in Hindi, and nothing is left out.
     assert in_order(j)[0][1] == "hi"
@@ -984,7 +981,7 @@ SAMPLES = {"both": "Hello, I'm Jarvis. नमस्ते, बताइए, क�
 
 @pytest.mark.parametrize("languages", SAMPLES)
 def test_section_9_the_sample(talker: Callable[..., Talker], eleven: FakeElevenLabs, languages: str) -> None:
-    j = talker(settings=CHOSEN | {"languages": languages}).ready()
+    j = talker(settings=CHOSEN | {"language": languages}).ready()
     j.app.open_voice_panel()
     j.events.wait(lambda: j.panel.get("voices"), 10, "the voices")
     j.app.hear_voice("voice000000000000005")
@@ -1001,19 +998,24 @@ CODES = [       # what the answer says about its language; the words; whether Wh
 
 
 def test_section_4_odd_codes(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:
-    """Hindi must never get to Whisper, whatever ElevenLabs calls it."""
+    """Hindi must never get to Whisper, whatever ElevenLabs calls it. If it is unsure of it, Jarvis asks again, and if it is sure, the words are taken as they are."""
     j = talker().ready()
-    eleven.logprob = -1.5                                   # too unsure for English, and no matter for anything else
     for code, words, is_english in CODES:
         eleven.language_code = code
-        eleven.hears(words)
         before = len(j.whisper.recordings)
         j.whisper.words.append("open the dog")
-        shown, source = asked(j, ask(j))
-        assert (shown, source) == (("open the dog", "Input: spoken, English only") if is_english else (words, "Input: spoken")), (code, words)
+        for eleven.logprob in (-1.5, 0.0):
+            eleven.hears(words)
+            mark = ask(j)
+            if eleven.logprob < 0 and not is_english:
+                j.events.until("state", mark, 20, state="speaking")
+                assert j.events.find("user", mark) is None, (code, words)
+            else:
+                expected = ("open the dog", "Input: spoken, English only") if eleven.logprob < 0 else (words, "Input: spoken")
+                assert asked(j, mark) == expected, (code, words)
+            silence(j)
         assert len(j.whisper.recordings) == before + is_english
         j.whisper.words.clear()
-        silence(j)
 
 
 def test_section_9_the_log(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:

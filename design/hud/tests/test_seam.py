@@ -33,7 +33,7 @@ def test_q03_nothing_outside_its_folder_names_the_maker() -> None:
     ("app.py", "from jarvis.brain.claude import prices\n", "app.py:1: imports jarvis.brain.claude"),
     ("app.py", "from jarvis.brain import mind\n", "app.py:1: takes jarvis.brain.mind from jarvis.brain.mind"),
     ("app.py", "import jarvis.brain.loop\n", "app.py:1: takes jarvis.brain.loop"),
-    ("app.py", "from jarvis.brain.mind import connect, BlockStart\n", "app.py:1: takes BlockStart from jarvis.brain.mind. Allowed are CallFailed"),
+    ("app.py", "from jarvis.brain.mind import connect, BlockEnd\n", "app.py:1: takes BlockEnd from jarvis.brain.mind. Allowed are BlockStart, CallFailed"),
     ("app.py", "from jarvis.brain.history import Conversation\n", "app.py:1: takes Conversation from jarvis.brain.history"),
     ("app.py", "from jarvis.brain.turn import Turn\n", "app.py:1: takes Turn from jarvis.brain.turn. Allowed are none; what may be taken is in cost"),
     ("skills/agents.py", "x = {'cache_control': 1}\n", 'skills/agents.py:1: says "cache_control"'),
@@ -146,6 +146,18 @@ def test_notes_are_only_asked_of_a_model_that_has_them() -> None:
     assert not {"thinking", "betas", "fallbacks", "context_management", "tools"} & set(plain) and plain["cache_control"] == {"type": "ephemeral", "ttl": "1h"}
 
 
+def test_what_comes_again_is_marked_in_claudes_way() -> None:
+    from jarvis.brain.claude.wire import to_wire
+    from jarvis.brain.mind import STAYS, Request
+    first, last = {"type": "text", "text": "The same."}, {"type": "text", "text": "New."}
+    plain = [{"role": "user", "content": "Hello"}, {"role": "user", "content": [last]}]
+    messages = [*plain, {"role": "user", "content": [first | {STAYS: True}, last]}]
+    wire = to_wire(Request(OPUS, "low", "s", messages))["messages"]
+    assert wire[:2] == plain and wire[2]["content"] == [first | {"cache_control": {"type": "ephemeral"}}, last]
+    # What Jarvis keeps isn't changed by it.
+    assert messages[2]["content"][0] == first | {STAYS: True}
+
+
 # The choice
 
 def choice(**values: Any) -> tuple[Any, list[dict[str, Any]]]:
@@ -248,6 +260,7 @@ def saved(talk: Any) -> tuple[Any, ...]:
 def test_q06_the_whole_app_with_another_maker(app_with: Any) -> None:
     mind = OtherMind([say("Good evening, sir."), use("remember", fact="Likes tea."), say("I'll remember that.")])
     talk = app_with(mind)
+    talk.answer = "yes"         # nobody gives orders here as the owner does, so there is a card before it remembers
     assert talk.ask("Good evening").shown == ["Good evening, sir."]
     turn = talk.ask("Remember that I like tea")
     assert turn.shown == ["I'll remember that."] and [status for _, status in turn.steps] == ["done"]
@@ -273,7 +286,7 @@ def test_q09_another_model_between_two_requests(app_with: Any) -> None:
 
 def test_q10_a_choice_while_a_request_runs(app_with: Any) -> None:
     mind = OtherMind({OPUS: [use("remember", fact="One."), use("remember", fact="Two."), say("Both.")], SONNET: [say("New.")]})
-    talk = app_with(mind)
+    talk = app_with(mind, takes_orders=True)
     mind.gate.clear()
     mark = talk.send("Remember two things")
     talk.events.wait(lambda: mind.requests, 10, "the first call")
@@ -443,7 +456,7 @@ def test_q23_a_card_comes_first(app_with: Any, tmp_path: Path) -> None:
     talk.app.open_model_panel()
     mind.gate.set()
     card = talk.events.all[talk.events.until("card", after=mark)]
-    assert not last(talk)["open"]
+    talk.events.wait(lambda: not last(talk)["open"], 5, "the panel gives way")
     opened = len(talk.events)
     talk.app.open_model_panel()
     assert talk.events.find("model_panel", after=opened) is None

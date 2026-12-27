@@ -29,6 +29,7 @@ from jarvis.desk.web import WebProblem
 from jarvis.paths import make_folders, read_environment
 from jarvis.pc.base import PcProblem, WindowInfo
 from jarvis.pc.dry_run import DryRunPc
+from jarvis.plans import MOST_PLANS, Plans
 from jarvis.power import PowerCountdown
 from jarvis.reminders import Reminders
 from jarvis.safety.approvals import Approvals
@@ -45,11 +46,10 @@ class NoPlayer:
 
 
 def look_at_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    """What is playing or plugged in here, the owner's name and their wallpaper only matter to a test that is about them."""
+    """What is playing or plugged in here and the owner's wallpaper only matter to a test that is about them."""
     monkeypatch.setattr("jarvis.desk.media.NowPlaying", NoPlayer)
     monkeypatch.setattr("jarvis.desk.pictures._wallpapers", lambda: [])
     monkeypatch.setattr(desks, "plugged_in", lambda: [])
-    monkeypatch.setattr(desks, "first_name", lambda: "")
 
 
 class Sample:
@@ -65,8 +65,9 @@ class Sample:
         self.power = PowerCountdown(self.pc, self.events.add, seconds=1)
         self.approvals = Approvals(self.events.add, self._opened, lambda card, answer: None, settle=0)
         self.reminders = Reminders(self.paths.reminders_file, lambda reminder, late: None, now)
-        self.desk = Desk(paths=self.paths, pc=self.pc, apps=AppList(), reminders=self.reminders, power=self.power, approvals=self.approvals, emit=self.events.add,
-                         is_trial=trial)
+        self.plans = Plans(self.paths.plans_file, now, lambda plan, is_late: False, lambda plan: None)
+        self.desk = Desk(paths=self.paths, pc=self.pc, apps=AppList(), reminders=self.reminders, plans=self.plans, power=self.power, approvals=self.approvals,
+                         emit=self.events.add, is_trial=trial)
         self.desk.start()
         if loaded:
             self.desk.loaded()
@@ -372,6 +373,36 @@ def test_reminders_have_a_limit(d: Sample) -> None:
     mark = d.call("remind", "One more", "+5", "none")
     d.done()
     assert d.hints(mark) == [desks.TOO_MANY] and len(d.reminders.active()) == desks.MOST_REMINDERS
+
+
+def test_jobs_that_jarvis_does(sample: Callable[..., Sample]) -> None:
+    """They stand in the same list, and their words are the owner's order."""
+    clock = [datetime(2026, 12, 26, 15, 0, 20)]
+    d = sample(now=lambda: clock[0])
+    d.call("remind", "Call the dentist", "2026-12-26T17:00", "none")
+    d.call("plan", "  Tell me \n the news ", "2026-12-26T08:00", "weekdays")
+    d.done()
+    plan, = d.plans.active()
+    assert (plan.text, plan.due, plan.repeat, plan.words, plan.is_own, plan.needs_owner) == ("Tell me the news", datetime(2026, 12, 28, 8), "weekdays", ("Tell me the news",), True, False)
+    assert d.last("reminders")["items"] == [{"id": "r1", "text": "Call the dentist", "due": "2026-12-26T17:00:00", "repeat": "none"},
+                                            {"id": "j1", "text": "Tell me the news", "due": "2026-12-28T08:00:00", "repeat": "weekdays", "job": True}]
+    mark = d.call("plan", "Too late", "2026-12-26T15:00", "none")
+    d.call("plan", "  ", "2026-12-27T15:00", "none")
+    d.call("plan", "x", "tomorrow", "none")
+    d.call("plan", "x", "2026-12-27T15:00", "hourly")
+    d.done()
+    assert d.hints(mark) == [desks.PAST] and len(d.plans.active()) == 1
+    d.call("unremind", "j1")
+    d.done()
+    assert d.plans.active() == [] and [r["id"] for r in d.last("reminders")["items"]] == ["r1"]
+
+
+def test_jobs_have_a_limit(d: Sample) -> None:
+    for n in range(MOST_PLANS):
+        d.plans.add(f"Number {n}", datetime.now() + timedelta(days=1, minutes=n), "none")
+    mark = d.call("plan", "One more", "+5", "none")
+    d.done()
+    assert d.hints(mark) == [desks.TOO_MANY_PLANS] and len(d.plans.active()) == MOST_PLANS
 
 
 def test_what_claude_reminds_of_is_shown_too(d: Sample) -> None:

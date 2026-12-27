@@ -30,7 +30,7 @@ from jarvis.presence import Presence
 from jarvis.settings import Settings, load_settings, save_switch
 from jarvis.single import SingleInstance
 from jarvis.status import StatusLine, battery, memory
-from jarvis.store import SaveError, read_json, write_json, write_text
+from jarvis.store import SaveError, read_json, remove_folder, write_json, write_text
 
 KEY = "sk-ant-api03-" + "aB3_-" * 8
 DEFAULTS = Settings(model="claude-opus-5-6", effort="medium", wake_threshold=0.3, voice_speaker=95, mic_on=True, voice_on=True)
@@ -180,6 +180,18 @@ def test_a08_a_file_that_is_held_for_a_moment(tmp_path: Path) -> None:
     threading.Timer(0.2, let_go).start()
     write_json(file, [2])
     assert json.loads(file.read_bytes()) == [2]
+
+
+def test_a_folder_with_a_file_that_is_held_for_a_moment(tmp_path: Path) -> None:
+    folder = tmp_path / "site" / "images"
+    folder.mkdir(parents=True)
+    for name in ("one.jpg", "two.jpg"):
+        (folder / name).write_text("x")
+    let_go = hold(folder / "one.jpg")
+    threading.Timer(0.2, let_go).start()
+    remove_folder(tmp_path / "site")
+    assert not (tmp_path / "site").exists()
+    remove_folder(tmp_path / "site")          # one that isn't there is no problem either
 
 
 def test_writing(tmp_path: Path) -> None:
@@ -458,7 +470,8 @@ def test_every_switch(tmp_path: Path) -> None:
     assert folders == {
         "program": PROGRAM, "models": PROGRAM / "models", "python": PROGRAM / ".venv" / "Scripts" / "python.exe", "root": root,
         "env_file": root / ".env", "skills": root / "skills", "data": data, "settings_file": data / "settings.json",
-        "memory_file": data / "memory.json", "reminders_file": data / "reminders.json", "backups": data / "backups", "logs": data / "logs",
+        "memory_file": data / "memory.json", "reminders_file": data / "reminders.json", "plans_file": data / "plans.json",
+        "backups": data / "backups", "logs": data / "logs",
         "pack": data / "modules.pack", "webview": data / "webview", "work": data / "work", "dry_run_log": data / "dry_run.jsonl", "home": root / "home",
         **{name: root / "home" / name.capitalize() for name in ("desktop", "documents", "downloads", "pictures", "music", "videos")}}
     make_folders(env.paths)

@@ -125,7 +125,7 @@ def test_the_words_of_the_voice_panel(page: Page) -> None:                      
         ["password", "off", "Press Ctrl+V to paste it", True]
     assert page.run('document.getElementById("voice-panel").getAttribute("role")') == "dialog"
     send(page, panel())
-    assert words(page) == ("Jarvis's voice Arthur male, en-british Listen Colin male, British Listen Mum Listen Open the voice library Use another key "
+    assert words(page) == ("Jarvis's voice The language you talk in Arthur male, en-british Listen Colin male, British Listen Mum Listen Open the voice library Use another key "
                            f"{ALWAYS} Use the built-in voice Done")
     found = controls(page)
     assert [(kind, chosen) for kind, _, chosen in found if kind == "radio"] == [("radio", True), ("radio", False), ("radio", False)]
@@ -235,7 +235,7 @@ def test_f07_the_voice_panel(edge: HeadlessEdge, tmp_path: Path, size: str) -> N
     send(page, panel(chosen="b2"))
     way = round_trip(page)
     start = way.index("radio")
-    assert way[start:] + way[:start] == ["radio", "Listen to Colin", "Listen to Mum", "voice-library", "voice-change", "voice-built-in", "voice-done", "Listen to Arthur"]
+    assert way[start:] + way[:start] == ["radio", "Listen to Colin", "Listen to Mum", "voice-library", "voice-change", "voice-built-in", "voice-done", "voice-language", "Listen to Arthur"]
     page.run("""document.querySelector('#voice-list input[value="b2"]')?.focus()""")
     page.key("ArrowDown")
     page.wait("window.taken.some(t => t.name === 'choose_voice')")
@@ -299,7 +299,7 @@ def test_h19_the_first_run_in_the_window(live: Callable[..., LivePage], eleven: 
     page.type(j.fake.key)
     page.click("#key-save")
     page.wait(f'!document.getElementById("key-panel").checkVisibility() && {OPEN}', seconds=40)
-    with_hindi = INTRODUCTION.replace("natural voice.", "natural voice, and with it Jarvis also understands and speaks Hindi.")
+    with_hindi = INTRODUCTION.replace("natural voice.", "natural voice, and with it Jarvis also understands and speaks Hindi, Punjabi, Korean, German and many other languages.")
     assert words(page) == f"Jarvis's voice {with_hindi} {ALWAYS} Skip for now {LATER}" and eleven.requests == []
     page.click("#voice-open")
     wait_until(lambda: j.paths.dry_run_log.exists() and "https://elevenlabs.io/app/developers/api-keys" in contents(j.paths.dry_run_log), 5)

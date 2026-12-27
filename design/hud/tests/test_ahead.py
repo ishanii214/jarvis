@@ -19,7 +19,7 @@ from jarvis.voice.elevenlabs import ElevenLabs, ServiceProblem
 from jarvis.voice.text import sounds_finished
 from test_engine import HEY, Bench, Frame, quiet, talk
 
-SETTINGS = SimpleNamespace(languages="both", voice_model="m", voice_service="auto", voice_id="v", voice_name="n")
+SETTINGS = SimpleNamespace(language="both", voice_model="m", voice_service="auto", voice_id="v", voice_name="n")
 
 
 class Listener(Bench):
@@ -29,6 +29,7 @@ class Listener(Bench):
         from jarvis.voice.engine import Voice
         from jarvis.voice.service import VoiceService
         super().__init__()
+        self.facts: list[dict[str, Any]] = []
         self.voice.stop()
         self.voice.threads[0].join(5)       # or it would take a frame that is meant for the next one
         self.eleven = eleven
@@ -36,13 +37,17 @@ class Listener(Bench):
         self.service.start(DEFAULT_KEY)
         self.ear.waiting = False
         self.voice = Voice(microphone=self.ear, models=self.parts, speaker=self.mouth, wake_threshold=0.3,      # type: ignore[arg-type]
-                           send_text=lambda text, english_only=False: self.sent.append(text), answer_card=lambda number, choice: self.answers.append((number, choice)), stop_everything=self._stop, busy=lambda: self.busy or self.counting,
+                           send_text=self._take, answer_card=lambda number, choice: self.answers.append((number, choice)), stop_everything=self._stop, busy=lambda: self.busy or self.counting,
                            emit=self.events.append, on_state=lambda part, value: self.states.append((part, value)), service=self.service, language=LastLanguage("both"))
         self.voice.may_announce = lambda: not self.busy
         self.voice.counts_down = lambda: self.counting
         self.voice.start()
         self.voice.set_mic(True)
         wait_until(lambda: self.ear.waiting, 5, "the first read")
+
+    def _take(self, text: str, **facts: Any) -> None:
+        self.sent.append(text)
+        self.facts.append(facts)
 
     def recordings(self) -> list[int]:
         """How many frames each recording has that ElevenLabs has got to its end."""
@@ -78,7 +83,7 @@ def sound(frames: int, start: int = 0) -> np.ndarray:
 
 def test_a_recording_arrives_as_a_whole(eleven: FakeElevenLabs) -> None:
     eleven.hears("Open the door.", "Open the door.")
-    link = ElevenLabs(DEFAULT_KEY, eleven.url, "both")
+    link = ElevenLabs(DEFAULT_KEY, eleven.url)
     recording = link.record(CancelToken())
     for n in range(5):
         assert recording.text is None
@@ -93,7 +98,7 @@ def test_a_recording_arrives_as_a_whole(eleven: FakeElevenLabs) -> None:
 
 
 def test_a_forgotten_recording_leaves_the_connection_open(eleven: FakeElevenLabs) -> None:
-    link = ElevenLabs(DEFAULT_KEY, eleven.url, "both")
+    link = ElevenLabs(DEFAULT_KEY, eleven.url)
     link.voices(CancelToken())
     client = link._link.client
     first = link.record(CancelToken())
@@ -107,7 +112,7 @@ def test_a_forgotten_recording_leaves_the_connection_open(eleven: FakeElevenLabs
 
 
 def test_after_a_stop_nothing_more_goes_out(eleven: FakeElevenLabs) -> None:
-    link, token = ElevenLabs(DEFAULT_KEY, eleven.url, "both"), CancelToken()
+    link, token = ElevenLabs(DEFAULT_KEY, eleven.url), CancelToken()
     recording = link.record(token)
     recording.add(sound(3))
     time.sleep(0.05)

@@ -179,7 +179,7 @@ def test_h18_open_with_a_key(talker: Callable[..., Talker], eleven: FakeElevenLa
     assert (shown[0]["kind"], shown[0]["message"], shown[0]["has_key"], shown[0]["voices"]) == ("busy", GETTING, True, [])
     assert [(row["name"], row["about"]) for row in j.panel["voices"]] == ROWS and j.panel["chosen"] == VOICE and j.panel["message"] == ""
     assert [r["use"] for r in eleven.requests] == ["voices"]
-    assert set(j.panel) == {"type", "open", "has_key", "message", "kind", "voices", "chosen", "hindi"} and set(j.panel["voices"][0]) == {"id", "name", "about"}
+    assert set(j.panel) == {"type", "open", "has_key", "message", "kind", "voices", "chosen", "hindi", "language", "languages"} and set(j.panel["voices"][0]) == {"id", "name", "about"}
 
 
 def test_h18_the_list_cannot_be_had(talker: Callable[..., Talker], eleven: FakeElevenLabs) -> None:
@@ -394,7 +394,8 @@ def test_h22_an_id_that_isnt_there(talker: Callable[..., Talker], eleven: FakeEl
         j.app.choose_voice(wrong)
         j.app.hear_voice(wrong)
     time.sleep(1)
-    assert len(j.events) == mark and j.saved()["voice_id"] == VOICE and eleven.of("speak") == [] and len(eleven.requests) == 1
+    # What the desk shows of the PC goes on meanwhile.
+    assert {e["type"] for e in j.events.all[mark:]} <= {"gauges", "reminders", "usb", "bin", "disks", "playing"} and j.saved()["voice_id"] == VOICE and eleven.of("speak") == [] and len(eleven.requests) == 1
 
 
 def test_h22_the_file_is_edited_meanwhile(talker: Callable[..., Talker]) -> None:

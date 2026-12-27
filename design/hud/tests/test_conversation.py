@@ -568,6 +568,7 @@ def test_b09_the_meter(brain: Callable[..., Any]) -> None:
 
 def test_b10_a_new_conversation(jarvis: Callable[..., Jarvis]) -> None:
     j = jarvis()
+    j.answer = "yes"            # nobody gives orders here as the owner does, so there is a card before it remembers
     j.ask('call remember {"fact": "Has a dog."}')
     j.ask("play search")
     j.events.wait(lambda: j.events.status and j.events.status[-1]["cost"] == "$0.09", 5, "the cost")

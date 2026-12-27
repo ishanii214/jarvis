@@ -259,7 +259,8 @@ def test_out_of_the_way_it_rests_and_comes_back_large(desktop: Desktop, program:
     time.sleep(2.5)
     assert page.run('document.querySelector("[data-now=down]").parentElement.innerHTML') == before and page.run("document.hidden"), "the gauges go on"
     if full_screen:
-        p.send('call power {"action": "sleep"}')
+        # What the owner asks for themselves is done without a question. This one always has one.
+        p.send('call run_powershell {"script": "Get-Date", "purpose": "x"}')
         page.wait('!document.getElementById("card").hidden', seconds=20)
     else:
         desktop.do(lambda: user.ShowWindowAsync(handle, 9))

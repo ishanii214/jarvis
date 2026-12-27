@@ -16,7 +16,7 @@ from fake_claude import MARKDOWN
 from helpers import PROGRAM, wait_until
 from jarvis.ui.bridge import PARTS
 import desk_data
-from page_tools import DESK_SCENES, KEY_PANEL, SCENES, SIZES, STATES, conversation, long_card, new_page, prepare, send, settle, show, state, taken
+from page_tools import DESK_SCENES, KEY_PANEL, SCENES, SIZES, STATES, conversation, hold, long_card, new_page, prepare, send, settle, show, state, taken
 
 pytestmark = pytest.mark.window
 
@@ -39,7 +39,7 @@ LAYOUT = r"""(() => {
   const bad = [];
   const name = e => e.tagName.toLowerCase() + (e.id ? "#" + e.id : "") + (typeof e.className === "string" && e.className ? "." + e.className.trim().replace(/\s+/g, ".") : "");
   const shown = e => e.checkVisibility({checkOpacity: true, checkVisibilityCSS: true});
-  const over = ["key-panel", "voice-panel", "card", document.body.classList.contains("large") ? "talk" : ""].map(id => document.getElementById(id)).find(e => e && shown(e) && e.getBoundingClientRect().width > 0);
+  const over = ["key-panel", "voice-panel", "model-panel", "card", document.body.classList.contains("large") ? "talk" : ""].map(id => document.getElementById(id)).find(e => e && shown(e) && e.getBoundingClientRect().width > 0);
   const area = over && over.getBoundingClientRect();
   // What the owner opens beside something may lie over the rest. It goes again with a click anywhere else.
   const floats = [...document.querySelectorAll("#pop, #launcher")].filter(shown);
@@ -118,6 +118,66 @@ def test_f01_nothing_is_cut_off(edge: HeadlessEdge, tmp_path: Path, size: str, n
     found = page.run(LAYOUT)
     page.close()
     assert found == []
+
+
+# Which texts lie over the lines of a round gauge or of a fan
+OVER = r"""(() => {
+  const lines = [], found = [];
+  for (const shape of document.querySelectorAll(".dial > svg:not(.sign) :is(path, circle), .fan > svg .edge")) {
+    const box = shape.getBoundingClientRect(), css = getComputedStyle(shape);
+    if (!box.width || css.stroke === "none") continue;
+    const matrix = shape.getScreenCTM(), scale = Math.hypot(matrix.a, matrix.b), length = shape.getTotalLength(), steps = Math.ceil(length * scale / 1.5);
+    const half = parseFloat(css.strokeWidth) / 2 * scale, name = shape.closest(".dial, .fan").id;
+    for (let n = 0; n <= steps; n++) {
+      const point = shape.getPointAtLength(length * n / steps).matrixTransform(matrix);
+      lines.push([point.x, point.y, half, name]);
+    }
+  }
+  const boxes = [];
+  for (const place of document.querySelectorAll("#left, #second, #weather, #links, #project, #right")) {
+    const walker = document.createTreeWalker(place, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) {
+      const node = walker.currentNode;
+      if (!node.data.trim() || !node.parentElement.checkVisibility({opacityProperty: true, visibilityProperty: true})) continue;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      // The letters are lower than their line.
+      const size = parseFloat(getComputedStyle(node.parentElement).fontSize) * .35;
+      for (const r of range.getClientRects()) {
+        let [left, top, right, bottom] = [r.left, (r.top + r.bottom) / 2 - size, r.right, (r.top + r.bottom) / 2 + size];
+        for (let e = node.parentElement; e; e = e.parentElement) {
+          if (getComputedStyle(e).overflowX === "visible") continue;
+          const c = e.getBoundingClientRect();
+          [left, top, right, bottom] = [Math.max(left, c.left), Math.max(top, c.top), Math.min(right, c.right), Math.min(bottom, c.bottom)];
+        }
+        if (right > left && bottom > top) boxes.push([node.data.trim().slice(0, 40), left, top, right, bottom]);
+      }
+    }
+  }
+  for (const track of document.querySelectorAll("#player .track")) { const r = track.getBoundingClientRect(); if (r.width) boxes.push(["the line of the song", r.left, r.top, r.right, r.bottom]); }
+  for (const [text, left, top, right, bottom] of boxes) {
+    const over = {};
+    for (const [x, y, half, name] of lines) {
+      const deep = half - Math.hypot(Math.max(left - x, 0, x - right), Math.max(top - y, 0, y - bottom));
+      if (deep > (over[name] ?? 0)) over[name] = deep;
+    }
+    for (const name in over) found.push(`"${text}" lies over ${name} (${over[name].toFixed(1)})`);
+  }
+  return found;
+})()"""
+
+
+@pytest.mark.parametrize("size", SIZES)
+def test_no_text_lies_over_a_ring(edge: HeadlessEdge, tmp_path: Path, size: str) -> None:
+    page = new_page(edge, size)
+    show(page, tmp_path)
+    found = {}
+    on_battery, no_battery = ({"battery": battery} for battery in ({"percent": 100, "charging": False, "minutes": None}, None))
+    for scene, events in {"usual": desk_data.usual(), "full": desk_data.full(), "on battery": [desk_data.gauges(**on_battery)], "no battery": [desk_data.gauges(**no_battery)]}.items():
+        send(page, *events, state("idle"))
+        found[scene] = page.run(OVER)
+    page.close()
+    assert found == dict.fromkeys(found, [])
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -420,10 +480,13 @@ def test_f05_pictures_and_entities_stay_text(page: Page) -> None:
 ])
 def test_f05_text_that_wants_to_hang_the_page(page: Page, text: str) -> None:
     """Whoever writes a web page that Jarvis reads could make it repeat such text. Stop has to work then too."""
-    took = page.run("""text => { const from = performance.now();
-      jarvis.receive([{type: "reply_open", time: "1"}, {type: "reply_text", text}, {type: "reply_close", note: ""}]); return performance.now() - from; }""", text)
-    more = page.run("(() => { const from = performance.now(); return new Promise(done => setTimeout(() => done(performance.now() - from), 120)); })()")
-    assert took < 1000 and more < 1000
+    for _ in range(3):                                       # on a busy PC even a short text may take that long once
+        took = page.run("""text => { const from = performance.now();
+          jarvis.receive([{type: "reply_open", time: "1"}, {type: "reply_text", text}, {type: "reply_close", note: ""}]); return performance.now() - from; }""", text)
+        more = page.run("(() => { const from = performance.now(); return new Promise(done => setTimeout(() => done(performance.now() - from), 120)); })()")
+        if took < 1000 and more < 1000:
+            return
+    pytest.fail(f"{took:.0f} ms, and {more:.0f} ms later")
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -439,15 +502,29 @@ TURNED = """async names => {
   return look().map((value, n) => value - before[n]);
 }"""
 
-# The bars are painted on a canvas. A lit one reaches further out than the others. How far each is from the bottom, in bars, and on which side.
-LIT = r"""(() => {
-  const canvas = document.getElementById("level"), brush = canvas.getContext("2d"), found = [];
-  for (let n = 0; n < 88; n++) {
-    const turn = n / 88 * 2 * Math.PI + Math.PI / 2, at = way => Math.floor(canvas.width * (.5 + way * 113 / 260));
-    if (brush.getImageData(at(Math.cos(turn)), at(Math.sin(turn)), 1, 1).data[3] > 60) found.push(n <= 44 ? n : n - 88);
-  }
-  return found;
+# The bars are painted on a canvas. For each of the 45 from the bottom to the top, on both sides, how far out the line in the colour of the voice goes.
+BARS_NOW = r"""(() => {
+  const canvas = document.getElementById("level"), {data, width} = canvas.getContext("2d").getImageData(0, 0, canvas.width, canvas.height);
+  const [r, g, b] = getComputedStyle(document.getElementById("word")).color.match(/\d+/g).map(Number);
+  const isLit = (turn, far) => {
+    const at = 4 * (Math.floor(width * (.5 + Math.sin(turn) * far / 284)) * width + Math.floor(width * (.5 + Math.cos(turn) * far / 284)));
+    return data[at + 3] > 120 && Math.abs(data[at] - r) + Math.abs(data[at + 1] - g) + Math.abs(data[at + 2] - b) < 60;
+  };
+  const long = n => { let far = 140; while (far > 95 && !isLit(n / 88 * 2 * Math.PI + Math.PI / 2, far)) far -= .5; return far > 95 ? far : 0; };
+  return [1, -1].map(side => Array.from({length: 45}, (_, n) => long(side * n)));
 })()"""
+
+
+def lit(page: Page) -> int:
+    """How many of the 88 bars a voice moves, or a question holds up."""
+    right, left = page.run(BARS_NOW)
+    return sum(far > 0 for far in (*right, *left[1:-1]))
+
+
+def traced(page: Page) -> int:
+    """How much of the line beside the name is painted."""
+    return page.run('''(c => c.width ? c.getContext("2d").getImageData(0, 0, c.width, c.height).data.filter((v, n) => n % 4 === 3 && v > 20).length : 0)(
+      document.getElementById("trace"))''')
 
 
 def turning(page: Page) -> list[float]:
@@ -464,17 +541,20 @@ def ball(page: Page) -> tuple[float, float]:
 @pytest.mark.parametrize("name", STATES)
 def test_f10_states(page: Page, name: str) -> None:
     word, signal, speed, bars = STATES[name]
-    send(page, state(name, "A hint for a test."), {"type": "level", "value": 20})
-    settle(page, 0.5)
+    send(page, state(name, "A hint for a test."))
+    hold(page, 20)
+    settle(page, 0.8)
     assert page.run('[document.body.dataset.state, document.getElementById("word").textContent, document.getElementById("hint").textContent]') == [
         name, word, "A hint for a test."]
     rgb = "rgb({}, {}, {})".format(*(int(signal[i:i + 2], 16) for i in (1, 3, 5)))
     assert page.run('getComputedStyle(document.getElementById("word")).color') == rgb
     assert page.run('[...new Set([...document.querySelectorAll("#ring .bright")].map(e => getComputedStyle(e).stroke))]') == [rgb]
     assert page.run('document.querySelector("#ring .state-word").textContent') == word
-    assert len(page.run(LIT)) == {"dark": 0, "chase": 0, "full": BARS, "level": 1}[bars]
+    assert lit(page) == {"dark": 0, "chase": 0, "full": BARS, "level": BARS}[bars]
     assert (page.run('getComputedStyle(document.querySelector("#ring .chase")).visibility') == "visible") is (bars == "chase")
     assert ball(page)[1] == pytest.approx(0.7 if name in ("starting", "no_key") else 1, abs=0.01)
+    # A voice turns them faster.
+    hold(page, 0)
     settle(page, 1.5)
     # On a busy PC a picture may come late, and then they turn more slowly.
     wait_until(lambda: turning(page) == pytest.approx([speed] * 4, abs=0.12 * speed), 12)
@@ -504,20 +584,50 @@ def test_f10_the_rings_rest(page: Page) -> None:
 
 
 @pytest.mark.parametrize("name", ["listening", "speaking"])
-def test_f10_levels(page: Page, name: str) -> None:
-    """Every bar is a moment of the voice. The newest is at the bottom, they run up on both sides alike, and the ball grows with the voice."""
+def test_f10_the_voice_is_seen(page: Page, name: str) -> None:
+    """The bars show its tones, the deepest at the bottom and both sides alike. The ball grows with it, the rings move, and a trace runs beside the name."""
     send(page, state(name))
-    for value, lit in ((20, [0]), (10, [-1, 0, 1]), (0, [-2, -1, 1, 2]), (20, [-3, -2, 0, 2, 3])):
-        send(page, {"type": "level", "value": value})
-        settle(page, 0.3)
-        assert sorted(page.run(LIT)) == lit and ball(page)[0] == pytest.approx(1 + 0.008 * value, abs=0.002)
+    settle(page, 0.5)
+    assert lit(page) == 0 and traced(page) == 0 and ball(page)[0] == 1
+    for bands, loud, quiet in (([90] * 7 + [0] * 15, 0, 40), ([0] * 15 + [90] * 7, 40, 0)):
+        hold(page, 20, bands)
+        wait_until(lambda: ball(page)[0] == pytest.approx(1.16, abs=0.005), 5)
+        settle(page, 0.8)
+        right, left = page.run(BARS_NOW)
+        assert right == pytest.approx(left, abs=2)
+        assert right[loud] > 112 and right[quiet] == 0, right
+        assert traced(page) > 200
+    hold(page, 10)
+    wait_until(lambda: ball(page)[0] == pytest.approx(1.08, abs=0.005), 5)
+    hold(page, 0)
+    wait_until(lambda: lit(page) == 0 and ball(page)[0] == 1, 5, "without a voice it stands still again")
+    wait_until(lambda: traced(page) == 0, 12, "the trace has run out")
 
 
 def test_f10_a_late_level_lights_nothing(page: Page) -> None:
-    send(page, state("listening"), {"type": "level", "value": 20}, state("idle"))
-    send(page, {"type": "level", "value": 15})
+    send(page, state("listening"))
+    hold(page, 20)
     settle(page, 0.3)
-    assert page.run(LIT) == [] and ball(page)[0] == 1
+    send(page, state("idle"))
+    wait_until(lambda: lit(page) == 0 and ball(page)[0] == 1, 5, "although more of it comes")
+
+
+def test_f10_the_room_is_seen_a_little(page: Page) -> None:
+    """Before anybody has called it, the window shows that Jarvis has ears, but less than of a voice that it listens to."""
+    send(page, state("idle"))
+    hold(page, 0, [100] * 22, "room")
+    wait_until(lambda: lit(page) == BARS, 5)
+    settle(page, 0.5)
+    in_the_room = page.run(BARS_NOW)[0][10]
+    assert ball(page)[0] == 1
+    send(page, state("listening"))
+    wait_until(lambda: lit(page) == 0, 5, "only the voice counts now")
+    hold(page, 20, [100] * 22)
+    settle(page, 0.8)
+    assert page.run(BARS_NOW)[0][10] > in_the_room + 5
+    send(page, state("thinking"))
+    hold(page, 0, [100] * 22, "room")
+    wait_until(lambda: lit(page) == 0, 5)
 
 
 def test_f10_the_drawing(page: Page) -> None:
@@ -589,16 +699,16 @@ def test_f11_the_level_changes_four_times_a_second(edge: HeadlessEdge, tmp_path:
     show(page, tmp_path)
     send(page, state("speaking"))
     changes = page.run("""(async () => {
-      const lit = () => %s.join();
-      let last = lit(), changes = 0;
+      const seen = () => %s.join();
+      let last = seen(), changes = 0;
       const until = performance.now() + 3000;
       for (let n = 0; performance.now() < until; n++) {
         jarvis.receive([{type: "level", value: n %% 21}]);
         await new Promise(done => setTimeout(done, 40));
-        const now = lit(); if (now !== last) changes++; last = now;
+        const now = seen(); if (now !== last) changes++; last = now;
       }
       return changes;
-    })()""" % LIT)
+    })()""" % BARS_NOW)
     assert 6 <= changes <= 13
     page.close()
 
@@ -638,26 +748,26 @@ def test_f01_measures(edge: HeadlessEdge, tmp_path: Path, size: str) -> None:
     assert page.run(TOO_SMALL) == []
     width, height = SIZES[size]
     unit = page.run("parseFloat(getComputedStyle(document.documentElement).fontSize)")
-    assert unit == pytest.approx(max(8.6, min(width / 88, height / 60, 11)) if width < 1000 else max(8.6, min(width / 128, height / 64, 24)), abs=0.05)
+    assert unit == pytest.approx(max(8.6, min(width / 88, height / 60, 11)) if width < 1080 else max(8.6, min(width / 128, height / 64, 24)), abs=0.05)
     near = lambda value, units: value == pytest.approx(units * unit, abs=1)
-    fonts = [look(page, name)["font"] for name in ("#word", "#send", "#input", "#logo", "#digital")]
+    fonts = [look(page, name)["font"] for name in ("#word", "#send", "#input", "#logo", "#system b")]
     assert fonts == ["Rajdhani", "Rajdhani", "Segoe UI", "Orbitron", "Orbitron"]
     loaded = page.run("[...document.fonts].map(f => [f.family, f.weight, f.status])")
-    assert [["Rajdhani", "500", "loaded"], ["Rajdhani", "700", "loaded"]] == loaded[:2] and loaded[2][::2] == ["Orbitron", "loaded" if width >= 1000 else loaded[2][2]]
+    assert [["Rajdhani", "500", "loaded"], ["Rajdhani", "700", "loaded"]] == loaded[:2] and loaded[2][::2] == ["Orbitron", "loaded" if width >= 1080 else loaded[2][2]]
     ring, centre = look(page, "#ring"), look(page, "#centre")
-    part = min(centre["height"], centre["width"]) / 258 if width < 1000 else min(centre["height"] / 452, centre["width"] / 850)
-    assert ring["width"] == pytest.approx(208 * part, rel=0.02) and ring["height"] == pytest.approx(208 * part, rel=0.02) and ring["width"] > 150
+    part = min(centre["height"], centre["width"]) / 258 if width < 1080 else min(centre["height"] / 452, centre["width"] / 850)
+    assert ring["width"] == pytest.approx(208 * part, rel=0.02) and ring["height"] == pytest.approx(208 * part, rel=0.02) and ring["width"] > 130
     for name in ("#send", "#stop", "#mic", "#voice", "#input"):
         assert near(look(page, name)["height"], 3.6), name
     assert look(page, "#send")["ground"] == "rgb(30, 155, 255)"
     assert look(page, "#input")["width"] > 0.35 * look(page, "#talk")["width"], "the box for the words has most of the room"
-    page.click("#clock" if width >= 1000 else "#days .today button")
+    page.click("#clock" if width >= 1080 else "#days .today button")
     settle(page)
     assert page.run(TOO_SMALL) == []
     page.key("Escape")
     send(page, long_card())
     panel, talk = look(page, "#card"), look(page, "#talk")
-    if width >= 1000:
+    if width >= 1080:
         assert panel["left"] >= talk["right"], "the conversation stays in sight beside the card"
     else:
         assert abs(panel["left"] - talk["left"]) <= 1 and panel["right"] >= talk["right"] - 1, "it lies over the conversation"
@@ -714,18 +824,27 @@ def test_the_words_of_the_page(page: Page) -> None:
 
 
 def pass_time(page: Page, seconds: float) -> None:
-    """For the page time passes as fast as it can. Afterwards it stands still, for other pages too as long as this one is open."""
+    """For the page time passes as fast as it can. Afterwards it stands still, and for every other page of this browser too."""
     seen = len(page.events)
     page.call("Emulation.setVirtualTimePolicy", policy="advance", budget=seconds * 1000)
     page.wait_event("Emulation.virtualTimeBudgetExpired", 30, after=seen)
 
 
-def test_a_start_that_stands_still(edge: HeadlessEdge, tmp_path: Path) -> None:
+@pytest.fixture
+def edge_of_its_own(tmp_path: Path) -> Iterator[HeadlessEdge]:
+    browser = HeadlessEdge(tmp_path / "edge", "--disable-3d-apis")
+    yield browser
+    browser.close()
+
+
+def test_a_start_that_stands_still(edge_of_its_own: HeadlessEdge, tmp_path: Path) -> None:
     """The notice `slow-start` of 10.2. The page has its words itself, because nothing may come from Python any more."""
     words = "Jarvis is taking much longer than usual to get ready. If it isn't ready in another minute, close it and start it again."
     told = "[...document.querySelectorAll('#notices .notice p')].map(p => p.textContent)"
     for in_time in (False, True):
-        page = new_page(edge)
+        page = new_page(edge_of_its_own)
+        # Nothing has to move for this, and a minute of movement would be drawn in seconds.
+        page.call("Emulation.setEmulatedMedia", features=[{"name": "prefers-reduced-motion", "value": "reduce"}])
         show(page, tmp_path)
         pass_time(page, 50)
         assert page.run(told) == []

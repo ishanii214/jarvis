@@ -246,13 +246,16 @@ def users(*libraries: str) -> set[str]:
 def test_who_imports_what() -> None:
     maker = {f"brain/claude/{name}.py" for name in ("client", "errors", "prices", "wire")}
     assert users("anthropic") <= {"brain/tool.py", *maker}
-    assert users("httpx2") <= {"voice/elevenlabs.py", *maker}
+    assert users("httpx2") <= {"voice/elevenlabs.py", "sites/web.py", *maker}
     assert users("sounddevice") <= {"voice/devices.py"}
     assert users("piper_tts", "faster_whisper", "openwakeword") <= {"voice/models.py", "voice/speech.py", "check.py"}
     assert users("webview") <= {"ui/window.py"}
-    assert users("pycaw", "send2trash") <= {"pc/windows.py"}
+    assert users("send2trash") <= {"pc/windows.py"}
+    # The second one to know whether the owner is in a call
+    assert users("pycaw") <= {"pc/windows.py", "pc/engaged.py"}
     # The second one for the shortcut in the startup folder (4.6), the third one for the pictures of the apps
-    assert users("comtypes") <= {"pc/windows.py", "pc/startup.py", "pc/icons.py", "hands/automation.py"}
+    assert users("comtypes") <= {"pc/windows.py", "pc/startup.py", "pc/icons.py", "pc/engaged.py", "hands/automation.py"}
+    assert users("openpyxl", "pypdf", "docx", "pptx") <= {"tools/extract.py", "office.py", "insets.py", "charts.py"}
     apps = {f.relative_to(CODE).as_posix() for f in CODE.rglob("*.py") if any(n.startswith("jarvis.app") and n.split(".")[1] == "app" for n in imports(f)[1])}
     assert apps <= {"__main__.py"}
     for part, others in (("brain", ("voice", "ui")), ("voice", ("brain", "ui")), ("ui", ("brain", "voice"))):
@@ -264,7 +267,7 @@ def test_who_imports_what() -> None:
 
 
 def test_slow_libraries_only_inside_functions() -> None:
-    slow = ("anthropic", "httpx2", "sounddevice", "pycaw", "PIL", "openpyxl", "pypdf", "docx", "piper_tts", "faster_whisper", "openwakeword")
+    slow = ("anthropic", "httpx2", "sounddevice", "pycaw", "PIL", "openpyxl", "pypdf", "docx", "pptx", "piper_tts", "faster_whisper", "openwakeword")
     found = {f.relative_to(CODE).as_posix(): sorted(n for n in imports(f)[0] if n.split(".")[0] in slow) for f in CODE.rglob("*.py")}
     assert {name: used for name, used in found.items() if used} == {}
 

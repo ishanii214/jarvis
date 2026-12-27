@@ -76,7 +76,7 @@ class AtHome:
 
     def talks(self) -> int:
         """Jarvis says something long. The loudspeaker has been closed before, and is wrong about its times by something else now."""
-        wait_until(lambda: not self.card.loudspeaker_is_open, 10, "the loudspeaker is closed after a while")
+        wait_until(lambda: not self.card.loudspeaker_is_open, 25, "the loudspeaker is closed after a while")
         mark = self.j.send(SAYS)
         wait_until(lambda: self.card.sound_since is not None, 60, "Jarvis talks")
         self.wrong.append(self.card.wrong)

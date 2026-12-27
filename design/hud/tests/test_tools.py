@@ -50,7 +50,7 @@ def real(tmp_path: Path) -> Any:
 
 
 def save_skill(bench: Bench, code: str = GOOD_CODE) -> Any:
-    plan = constant("Plan")(feasible=True, reason="", name="count_words", summary="Counts words.",
+    plan = constant("Plan", "jarvis.skills")(feasible=True, reason="", name="count_words", summary="Counts words.",
                             inputs=(constant("SkillInput")("text", "string", "The text"),), approach="x", packages=(), files="None at all",
                             network="No network", apps="No apps", test_ideas=("one",))
     return bench.library.save(plan, code, "import skill\n")
@@ -84,12 +84,12 @@ def json_type(schema: dict[str, Any], whole: dict[str, Any]) -> str:
         return "Literal[" + ", ".join(repr(v) for v in schema["enum"]) + "]"
     if schema["type"] == "array":
         return f"list[{json_type(schema['items'], whole)}]"
-    return {"string": "str", "integer": "int", "boolean": "bool"}[schema["type"]]
+    return {"string": "str", "integer": "int", "number": "float", "boolean": "bool"}[schema["type"]]
 
 
 def test_b02_the_tools_of_the_spec(dry: Bench) -> None:
     spec = spec_tools()
-    assert len(spec) == 37
+    assert len(spec) == 56
     schemas = dry.toolbox.schemas()
     assert [t["name"] for t in schemas] == [*spec]
     for tool in schemas:
@@ -119,6 +119,11 @@ LABELS = [
     ("open_website", {"url": "https://www.bbc.co.uk/weather"}, "Opening a web page", "www.bbc.co.uk"),
     ("open_file", {"path": "Documents\\a.txt"}, "Opening a file", "Documents\\a.txt"), ("system_info", {}, "Checking the PC", ""),
     ("use_app", {"app": "WhatsApp", "task": "x"}, "Using an app", "WhatsApp"),
+    ("use_browser", {"task": "x", "address": "https://www.irctc.co.in/nget"}, "Using the web", "www.irctc.co.in"), ("use_browser", {"task": "x"}, "Using the web", ""),
+    ("send_whatsapp", {"to": "Rahul", "text": "a secret"}, "Sending on WhatsApp", "Rahul"), ("read_whatsapp", {}, "Reading WhatsApp", ""),
+    ("read_whatsapp", {"chat": "Priya"}, "Reading WhatsApp", "Priya"), ("get_whatsapp_file", {"chat": "Priya", "kind": "video"}, "Fetching from WhatsApp", "Priya"),
+    ("edit_video", {"file": "Videos\\a.mp4"}, "Editing a video", "Videos\\a.mp4"), ("edit_picture", {"file": "Pictures\\a.jpg"}, "Editing a picture", "Pictures\\a.jpg"),
+    ("stop_video", {}, "Stopping a video", ""),
     ("volume", {"action": "set", "percent": 5}, "Sound volume", "5 percent"), ("volume", {"action": "up", "percent": 5}, "Sound volume", "up"),
     ("volume", {"action": "mute"}, "Sound volume", "mute"), ("brightness", {"action": "set", "percent": 40}, "Screen brightness", "40 percent"),
     ("brightness", {"action": "up"}, "Screen brightness", "up"),
@@ -131,14 +136,23 @@ LABELS = [
     ("list_folder", {"path": "Documents"}, "Looking in a folder", "Documents"), ("find_files", {"name": "*.pdf"}, "Looking for files", "*.pdf"),
     ("read_file", {"path": "Documents\\a.txt"}, "Reading a file", "Documents\\a.txt"),
     ("write_file", {"path": "Documents\\a.txt", "text": "x"}, "Writing a file", "Documents\\a.txt"),
+    ("make_document", {"path": "Documents\\a.docx", "content": "x"}, "Making a document", "Documents\\a.docx"),
+    ("draw_picture", {"path": "Pictures\\a.png", "wish": "A cake"}, "Drawing a picture", "Pictures\\a.png"), ("change_drawing", {"change": "In red"}, "Changing a drawing", "In red"),
     ("rename_files", {"renames": [{"path": "Documents\\a.txt", "new_name": "b.txt"}]}, "Renaming", "b.txt"),
-    ("look_at_screen", {}, "Looking at the screen", ""), ("read_clipboard", {}, "Reading the clipboard", ""),
+    ("look_at_screen", {}, "Looking at the screen", ""), ("look_through_camera", {}, "Looking through the camera", ""), ("read_clipboard", {}, "Reading the clipboard", ""),
+    ("copy_text", {"text": "Hi"}, "Copying a text", ""),
     ("run_powershell", {"script": "x", "purpose": "To see."}, "Running PowerShell", "To see."),
     ("run_python", {"code": "x", "purpose": "To see."}, "Running Python", "To see."),
     ("start_with_windows", {"on": True}, "Starting with Windows", "on"), ("start_with_windows", {"on": False}, "Starting with Windows", "off"),
+    ("speak_up", {}, "Speaking up first", ""), ("speak_up", {"briefing": "off"}, "Speaking up first", "briefing off"),
     ("set_reminder", {"text": "call the bank", "when": "x"}, "Setting a reminder", "call the bank"), ("list_reminders", {}, "Checking reminders", ""),
+    ("plan_job", {"job": "Tell the owner the news", "when": "x"}, "Planning a job", "Tell the owner the news"),
     ("remember", {"fact": "Has a dog."}, "Remembering", "Has a dog."), ("list_skills", {}, "Checking skills", ""),
+    ("past_conversations", {"words": "trip"}, "Looking at earlier conversations", "trip"), ("past_conversations", {}, "Looking at earlier conversations", ""),
+    ("delete_conversations", {"conversation_ids": ["a", "b"]}, "Deleting conversations", "2 conversations"),
     ("run_skill", {"name": "count_words", "inputs": []}, "Running a skill", "count_words"), ("build_skill", {"request": "x"}, "Building a skill", ""),
+    ("make_website", {"wish": "x", "like": "Zomato"}, "Building a website", "Zomato"), ("change_website", {"change": "x", "website": "Thaali"}, "Changing a website", "Thaali"),
+    ("show_website", {}, "Showing a website", ""),
     ("web_search", {"query": "trains"}, "Searching the web", "trains"),
     ("web_fetch", {"url": "https://a.example/x"}, "Reading a web page", "https://a.example/x"),
 ]
@@ -589,6 +603,10 @@ def test_c04_screen_and_clipboard(real: Bench) -> None:
            spoken="I'd need to look at your screen for that. Shall I?")
     expect(real, "read_clipboard", {}, title="Read what you last copied?", yes="Yes, read it", remember="session",
            rows={"What happens": "The copied text is sent to Anthropic."}, spoken="I'd need to read what you last copied. Shall I?")
+    text = "Dear landlord,\nthe heating is broken."
+    expect(real, "copy_text", {"text": text}, title="Copy this text?", yes="Yes, copy it", rows={"What happens": "It takes the place of what you last copied."},
+           blocks={"Text": text}, spoken="I'd like to copy a text for you. Shall I?")
+    assert real.pc.calls == [] and real.pc.clipboard == "copied"
 
 
 @pytest.mark.parametrize("tool, argument, title", [("run_powershell", "script", "Run this PowerShell script?"), ("run_python", "code", "Run this Python script?")])
@@ -1570,7 +1588,7 @@ def test_g04_reminders(dry: Bench) -> None:
     lines = dry.text("list_reminders").splitlines()
     assert len([line for line in lines if re.match(r"r\d: ", line)]) == 6 and f"r1: {when}: call the bank" in lines
     missing = dry.failure("cancel_reminder", reminder_id="r9")
-    assert missing.startswith("There is no reminder r9.") and "call the bank" in missing
+    assert missing.startswith("There is no reminder or job r9.") and "call the bank" in missing
     assert dry.text("cancel_reminder", reminder_id="r1") == "Cancelled r1: call the bank"
     assert len(dry.reminders.active()) == 5
 
@@ -1939,6 +1957,12 @@ def test_g04_clipboard(real: Bench) -> None:
     assert real.text("read_clipboard") == "There is no text on the clipboard."
 
 
+def test_copying_a_text(real: Bench) -> None:
+    assert real.text("copy_text", text="नमस्ते 👋\nSee you at 5.") == "Copied 22 characters. The owner can paste them with Ctrl+V."
+    assert real.pc.clipboard == "नमस्ते 👋\nSee you at 5." and real.pc.calls == [("copy_text", real.pc.clipboard)]
+    assert real.failure("copy_text", text=" \n") == "There is nothing to copy." and len(real.pc.calls) == 1
+
+
 def test_b07_long_and_empty_results(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     long = "".join(chr(97 + n % 26) for n in range(25_000))
     given = [long[:20_000], long[:20_001], long, "", " \n\t"]
@@ -2106,7 +2130,7 @@ def test_d11_a_way_that_goes_round_in_circles(ann: Bench, prefix: str, times: in
 @pytest.mark.parametrize("folder, name", [("{jarvis}", ".env"), ("{home}\\AppData\\Local", "Google\\Chrome"), ("{home}\\AppData\\Local\\Google", "Chrome"),
                                           ("%LOCALAPPDATA%", "Microsoft\\Edge\\User Data"), ("{home}\\AppData", "Roaming\\Mozilla")])
 def test_d11_two_inputs_that_name_a_secret_place_together(ann: Bench, folder: str, name: str) -> None:
-    plan = constant("Plan")(feasible=True, reason="", name="copy_file", summary="Copies.", inputs=tuple(constant("SkillInput")(n, "string", n) for n in ("folder", "name")),
+    plan = constant("Plan", "jarvis.skills")(feasible=True, reason="", name="copy_file", summary="Copies.", inputs=tuple(constant("SkillInput")(n, "string", n) for n in ("folder", "name")),
                             approach="x", packages=(), files="None at all", network="No network", apps="No apps", test_ideas=("one",))
     ann.library.approve(ann.library.save(plan, COPY_CODE, "import skill\n"), True)
     folder = fill(ann, folder)
@@ -2268,8 +2292,8 @@ def test_b13_an_unknown_tool(dry: Bench) -> None:
 
 HALF_DONE = "Part of it may have been done."
 FAULT = "This tool failed because of a fault in Jarvis. The details are in its log."
-ONLY_LOOKS = ("system_info", "weather", "news", "now_playing", "list_folder", "find_files", "read_file", "look_at_screen", "read_clipboard", "list_reminders",
-              "list_skills")
+ONLY_LOOKS = ("system_info", "weather", "news", "now_playing", "list_folder", "find_files", "read_file", "look_at_screen", "look_through_camera", "read_clipboard", "list_reminders",
+              "list_skills", "past_conversations", "read_whatsapp", "speak_up")       # without anything to change, speak_up only tells how it is set
 
 
 @pytest.mark.parametrize("tool", spec_tools())
@@ -2437,7 +2461,7 @@ def test_b02_the_names_in_the_prompt_exist() -> None:
     """Every tool that the system prompt or a description mentions is there."""
     names = set(spec_tools()) | {"web_search", "web_fetch"}
     texts = exact("SYSTEM_PROMPT") + exact("TOOLS")
-    mentioned = set(re.findall(r"\b(?:open|close|read|write|move|rename|delete|list|find|run|build|set|cancel|look_at|system|media|lock|web)_[a-z]+\b", texts))
+    mentioned = set(re.findall(r"\b(?:open|close|read|write|make|move|rename|delete|list|find|run|build|set|plan|cancel|speak|look_at|system|media|lock|web)_[a-z]+\b", texts))
     assert mentioned - names <= {"cancel_reminder"} | {m for m in mentioned if m in names}
 
 

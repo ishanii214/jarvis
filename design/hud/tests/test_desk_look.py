@@ -22,7 +22,7 @@ from PIL import Image
 from bench import dry_bench, said
 from helpers import wait_until
 from jarvis import log
-from jarvis.desk import choices, gauges, looks, notes, owner, pictures, usb
+from jarvis.desk import choices, gauges, looks, notes, pictures, usb
 from jarvis.desk import desk as desks
 from jarvis.desk.looks import LOOKS, next_look
 from jarvis.tools import around
@@ -433,29 +433,6 @@ def test_a_list_that_grows_while_it_is_read(monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setattr(usb, "_devices", SimpleNamespace(CM_Get_Device_ID_List_SizeW=lambda *_: 13))
     with pytest.raises(OSError, match="USB devices"):
         usb._present()
-
-
-@pytest.mark.parametrize("full, account, name", [
-    ("Ann Example", "aexa", "Ann"), ("", "ann_k", "ann"), ("  Ann", "", "Ann"), ("J. Example", "jex", "jex"), ("Jean-Pierre Exemple", "", "Jean"), ("", "bob42", "bob"),
-    ("\u0930\u0935\u0940\u0928\u093e \u0936\u0930\u094d\u092e\u093e", "", "\u0930\u0935\u0940\u0928\u093e"), ("Aaaaaaaaaaaaa B", "abe", "abe"), ("42", "7", ""), ("", "", "")])
-def test_the_first_name(monkeypatch: pytest.MonkeyPatch, full: str, account: str, name: str) -> None:
-    monkeypatch.setattr(owner, "_full_name", lambda: full)
-    monkeypatch.setattr(owner, "_account", lambda: account)
-    assert owner.first_name() == name
-
-
-def test_the_name_reaches_only_the_page(sample: Make, asked: Any, ports: list[Event], monkeypatch: pytest.MonkeyPatch) -> None:   # noqa: F811
-    """A trial doesn't look, and neither the file of choices nor the log ever holds it."""
-    written_down: list[Any] = []
-    monkeypatch.setattr(log, "event", lambda *what, **more: written_down.append((what, more)))
-    monkeypatch.setattr(desks, "first_name", lambda: "Annabel")
-    d = sample("trial")
-    d.done()
-    assert d.last("desk")["owner"] == ""
-    d = sample("real", trial=False)
-    d.call("look_stays", True)
-    d.done()
-    assert d.last("desk")["owner"] == "Annabel" and "Annabel" not in f"{written(d)} {written_down}"
 
 
 # ---------------------------------------------------------------------------------------------------------------------
