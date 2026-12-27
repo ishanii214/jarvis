@@ -69,6 +69,8 @@ BIN_SETTINGS = r"Software\Microsoft\Windows\CurrentVersion\Explorer\BitBucket\Vo
 HARDWARE = r"winmgmts:\\.\root\WMI"
 # What Windows answers on a PC without a built-in screen
 NOT_SUPPORTED = 0x8004100C - 2**32
+# What it answers on a PC without a loudspeaker
+NOT_FOUND = 0x80070490 - 2**32
 # Keeps letters that aren't English, and the exit code of the script.
 RUN_SCRIPT = (
     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $OutputEncoding = [Console]::OutputEncoding; "
@@ -446,10 +448,15 @@ def _is_link_or_uninstaller(app: AppEntry) -> bool:
 
 def _with_sound(use: Callable[[Any], T]) -> T:
     """Hands over the Windows object for the volume of the loudspeaker in use."""
+    from comtypes import COMError
     from pycaw.pycaw import AudioUtilities
 
     try:
         return use(AudioUtilities.GetSpeakers().EndpointVolume)
+    except COMError as error:
+        # A PC may have none, and that is no fault. The window asks again and again.
+        if error.hresult != NOT_FOUND:
+            log.error("sound")
     except Exception:
         log.error("sound")
     # Not raised above: an exception that carries the other one would keep its COM objects alive for too long.

@@ -67,6 +67,10 @@ def changed(page: str, answer: str) -> tuple[str, list[str]]:
     return page, failed
 
 
+# A page that goes on to another one by itself. Without a network, the browser's own page about an error would come.
+LEAVES = re.compile(r"""\bhttp-equiv(?=\s*=\s*["']?\s*refresh\b)""", re.IGNORECASE)
+
+
 def framed(page: str, size: Size, faces: str, insets: Sequence[Inset]) -> str:
     """The page as the browser gets it: with its typefaces and pictures in it, and closed to everything else."""
 
@@ -78,7 +82,7 @@ def framed(page: str, size: Size, faces: str, insets: Sequence[Inset]) -> str:
         closed=CLOSED, faces=faces, width=size.width, height=size.height,
         ground="" if size.is_clear else "background: #fff;",
     )
-    page = PICTURE.sub(address, page)
+    page = LEAVES.sub("data-was", PICTURE.sub(address, page))
     place = re.search(r"<head\b[^>]*>", page, re.IGNORECASE)
     if place:
         return f"{page[: place.end()]}\n{beginning}{page[place.end() :]}"

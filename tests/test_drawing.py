@@ -179,6 +179,13 @@ def test_small_changes_and_whole_pages() -> None:
     assert changed(PAGE, GOOD) == (PAGE, []) and changed(PAGE, "<<<<\n\n====\nx\n>>>>") == (PAGE, [""])
 
 
+@pytest.mark.parametrize("tag", ['<meta http-equiv="refresh" content="0; url=https://example.com/">', "<META HTTP-EQUIV = 'Refresh' content=5>", "<meta content='0' http-equiv=refresh>"])
+def test_a_page_stays_where_it_is(tag: str) -> None:
+    """Otherwise the drawing would be the browser's own page about a missing network."""
+    whole = framed(f"<!doctype html><html><head>{tag}</head><body>refresh</body></html>", SIZES["square"], "", [])
+    assert not re.search(r"http-equiv\s*=\s*[\"']?refresh", whole, re.IGNORECASE) and "Content-Security-Policy" in whole and "<body>refresh</body>" in whole
+
+
 @pytest.mark.parametrize("page, behind", [
     ("<!doctype html><html><head lang=a><title>", "<head lang=a>"), ("<!DOCTYPE html>\n<html lang=hi>\n<body>", "<html lang=hi>\n<head>"),
     ("<!doctype html><svg>", "<!doctype html>\n<head>"), ("<p>", "\n<head>"),

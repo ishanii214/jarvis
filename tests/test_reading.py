@@ -677,7 +677,8 @@ def heading(result: str) -> int:
 
 
 def in_bounds(bench: Reading, watched: Watched) -> None:
-    assert watched.children and bench.child.runs == 1, "it wasn't a child that read the file"
+    # On a fast PC the child has ended before anybody has looked at the programs.
+    assert bench.child.runs == 1, "it wasn't a child that read the file"
     assert watched.own <= 50 * MB and watched.together <= bench.child.memory + 5 * MB, watched
     wait_until(lambda: not any(p.is_running() for p in watched.children), 1, "the end of the child")
 

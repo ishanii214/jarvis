@@ -64,7 +64,7 @@ from jarvis.packkeeper import PackKeeper
 from jarvis.pc.base import PcProblem
 from jarvis.pc.child import child_environment
 from jarvis.pc.dry_run import DryRunPc
-from jarvis.pc.engaged import is_engaged
+from jarvis.pc.engaged import is_engaged, is_locked
 from jarvis.pc.windows import WindowsPc
 from jarvis.plans import Plans, about_the_job
 from jarvis.power import PowerCountdown
@@ -360,6 +360,8 @@ class App:
         self._voice.counts_down = lambda: self._power.running
         self._voice.on_owner_speaks = self._power.owner_speaks
         self._voice.on_called = self.expect
+        if not self._env.is_trial:
+            self._voice.is_locked = is_locked
         self._power.was_called = lambda: self._voice.was_called
 
     def use_browser[W: Window](self, make: Callable[[str, Downloads], W]) -> list[W]:

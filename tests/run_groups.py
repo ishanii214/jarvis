@@ -40,6 +40,12 @@ GROUPS = {          # in this order, because the pack that the second one makes 
     "desk": ["test_desk.py", "test_desk_look.py", "test_around.py", "test_desk_page.py"],
     "hands": ["test_hands_loop.py", "test_hands_doing.py", "test_hands_ways.py", "test_hands_keyboard.py"],
     "tools": ["test_tools.py", "test_ordered.py", "test_reading.py", "test_files.py", "test_documents.py", "test_secrets.py", "test_child.py", "test_com.py"],
+    "app": ["test_app_code.py", "test_app_files.py", "test_app_install.py", "test_app_looks.py", "test_app_page.py", "test_app_talk.py"],
+    "web": ["test_browser_page.py", "test_browser_work.py", "test_whatsapp.py", "test_whatsapp_words.py"],
+    "making": ["test_charts.py", "test_drawing.py", "test_drawing_page.py", "test_insets.py", "test_media.py", "test_camera.py", "test_sites.py"],
+    "more": ["test_clipboard.py", "test_copying.py", "test_going_on.py", "test_languages.py", "test_languages_talk.py", "test_looks.py", "test_planned_jobs.py",
+             "test_plans.py", "test_strip_and_rest.py", "test_study.py"],
+    "setup": ["test_setup.py", "test_site.py"],
 }
 ONLY = {ALONE: "not e16 and not recordings", "hour": "e16 or recordings"}      # Jarvis hears these as fast as it can, so they need no quiet PC
 
@@ -71,6 +77,11 @@ def run(name: str, folder: Path) -> tuple[str, list[str]]:
     passed = count["tests"] - count["failures"] - count["errors"] - count["skipped"]
     note = "" if code == (1 if bad else 0) else f", exit code {code & 0xFFFFFFFF:#x} although the results are complete"
     return f"{name:8} {passed} passed, {count['failures']} failed, {count['errors']} errors, {count['skipped']} skipped, {seconds:.0f} s{note}", gathered(bad)
+
+
+def forgotten() -> list[str]:
+    """The files that are in no group. They would never run, and nobody would notice."""
+    return sorted({file.name for file in HERE.glob("test_*.py")} - {file for files in GROUPS.values() for file in files})
 
 
 def main(names: list[str], at_once: int) -> int:
@@ -110,4 +121,6 @@ if __name__ == "__main__":
     unknown = set(names) - GROUPS.keys()
     if unknown:
         sys.exit(f"There are no groups called {', '.join(sorted(unknown))}. There are {', '.join(GROUPS)}.")
+    if forgotten():
+        sys.exit(f"These files are in no group, so add them to GROUPS: {', '.join(forgotten())}.")
     sys.exit(main(names, 2 if "--two" in sys.argv else 1))
