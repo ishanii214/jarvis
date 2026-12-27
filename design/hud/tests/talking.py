@@ -132,6 +132,7 @@ class Talker(Jarvis):
         patch.setattr("jarvis.voice.models.load_voice", lambda file: self.piper)
         patch.setattr("jarvis.voice.models.load_whisper", lambda folder: self.whisper)
         patch.setattr("jarvis.voice.call.is_call", self.whisper.is_call)
+        patch.setattr("jarvis.voice.name.begins_with_name", lambda *_: 0.0)
         if light:
             patch.setattr("openwakeword.model.Model", lambda *_, **__: WakeWord())
             patch.setattr("openwakeword.vad.VAD", lambda *_, **__: Detector())

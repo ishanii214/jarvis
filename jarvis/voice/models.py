@@ -68,6 +68,15 @@ class Models:
 
         return partial(is_call, self.whisper)
 
+    @property
+    def begins_with_name(self) -> Callable[[np.ndarray], float] | None:
+        """How probable it is that this sound begins with the name. None while Whisper isn't there."""
+        if not self.whisper:
+            return None
+        from jarvis.voice.name import begins_with_name
+
+        return partial(begins_with_name, self.whisper)
+
     def import_libraries(self) -> None:
         """Brings in all that load() needs, so that it can run while another thread imports something else.
 

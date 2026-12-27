@@ -69,7 +69,7 @@ It needs 7 to 13% of one core while Jarvis talks, and 1.3 MB.
 
 ## 4. The engine
 
-- While Jarvis speaks, the last four scores are added up. At 11 times `wake_threshold` together (3.3 with the default of 0.3) it was the name. Where they only reach the threshold, it may have been: then Whisper gets the last 2 s (`voice/call.py`), 3 frames later and, if it doesn't find the name, 6 frames later. It counts as a call when "Hey" has a probability of at least 0.03 as the first word, or "Jarvis" one of at least 0.0005 behind it. While Whisper is missing, and while a window is open, 3.5 times the threshold has to do, as before.
+- While Jarvis speaks, the last four scores are added up. At 11 times `wake_threshold` together (3.3 with the default of 0.3) it was the name. Where they only reach the threshold, it may have been: then Whisper gets the last 2 s (`voice/call.py`), 3 frames later and, if it doesn't find the name, 6 frames later. It counts as a call when "Hey" has a probability of at least 0.03 as the first word, or "Jarvis" one of at least 0.0005 behind it or as the first word. While Whisper is missing, and while a window is open, 3.5 times the threshold has to do, as before.
 
   Whisper has to get its usual 30 s, most of them empty. With 2 to 4 s it no longer heard the name in what is left after the filter. A look takes about 1 s on one core, and the owner's words wait in the microphone's queue meanwhile.
 

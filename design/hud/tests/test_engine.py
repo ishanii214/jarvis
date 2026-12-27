@@ -125,6 +125,7 @@ class Parts:
         self.whisper = SimpleNamespace(transcribe=self._transcribe)
         # Whether Whisper finds a call over Jarvis's own voice, one answer after the other. None: Whisper can't be asked.
         self.is_call: Callable[[np.ndarray], bool] | None = None
+        self.begins_with_name: Callable[[np.ndarray], float] | None = None
         self.calls: deque[bool] = deque()
         self.looks: list[list[int]] = []
         self._ear = ear
@@ -427,6 +428,82 @@ def test_e09_its_own_name_echoes_for_a_second(bench: Callable[..., Bench]) -> No
     time.sleep(0.5)
     b.hear(quiet(14), [Frame(0.9, 0.99)])
     assert b.listening == "wake"
+
+
+def names(b: Bench, *answers: float) -> list[list[int]]:
+    """Whisper gives these answers to the question whether what was said begins with the name. Gives back the frames of every question."""
+    asked: list[list[int]] = []
+
+    def begins_with_name(samples: np.ndarray) -> float:
+        asked.append([int(x) for x in samples[::1280]])
+        return answers[len(asked) - 1]
+
+    b.parts.begins_with_name = begins_with_name
+    return asked
+
+
+def slowly(b: Bench, frames: list[Frame]) -> None:
+    """As fast as Whisper can answer on its own thread."""
+    for frame in frames:
+        b.hear([frame])
+        time.sleep(0.01)
+
+
+@pytest.mark.parametrize("answers, looks, called", [([0.9], 1, True), ([0.03], 1, True), ([0.0009], 1, False), ([0.01, 0.2], 2, True), ([0.01, 0.02], 2, False)])
+def test_e01_the_name_alone(bench: Callable[..., Bench], answers: list[float], looks: int, called: bool) -> None:
+    b = bench()
+    asked = names(b, *answers)
+    slowly(b, quiet(20))
+    first = len(b.ear.frames)
+    slowly(b, [*talk("jarvis", 6), *talk("what time is it", 12), *quiet(12)])
+    assert [(each[0], len(each)) for each in asked] == [(first - 4, 12), (first - 4, 19)][:looks]
+    if called:
+        wait_until(lambda: b.sent == ["what time is it"], 5)
+        assert b.parts.recorded[0][0] == first - 4 and b.mouth.chimes == 0
+    else:
+        assert b.sent == [] and b.windows == []
+
+
+@pytest.mark.parametrize("behind, chimes, stops", [([], 1, 0), (talk("stop", 4), 0, 1)])
+def test_e01_the_name_alone_and_little_behind_it(bench: Callable[..., Bench], behind: list[Frame], chimes: int, stops: int) -> None:
+    b = bench()
+    b.busy = True
+    names(b, 0.9)
+    slowly(b, [*quiet(20), *talk("jarvis", 7), *behind, *quiet(6)])
+    wait_until(lambda: b.listening != "hearing", 5)
+    assert (b.mouth.chimes, b.stops, b.sent) == (chimes, stops, []) and b.listening == ("" if stops else "wake")
+
+
+def test_e01_the_name_has_to_come_first(bench: Callable[..., Bench]) -> None:
+    """Whisper is asked about the beginning only, and not about a click."""
+    b = bench()
+    asked = names(b, 0.0, 0.0)
+    slowly(b, [*quiet(20), *talk("i told", 14), *quiet(4), *talk("jarvis about it", 20)])
+    assert len(asked) == 1
+    slowly(b, [*quiet(20), *talk("x", 2), *quiet(20)])
+    assert len(asked) == 1 and b.windows == []
+
+
+def test_e01_hey_jarvis_does_not_wait_for_whisper(bench: Callable[..., Bench]) -> None:
+    b = bench()
+    gate = threading.Event()
+    b.parts.begins_with_name = lambda samples: float(gate.wait(10))
+    b.hear(quiet(20), talk("hey", 5), HEY, talk("open spotify", 9))
+    assert b.listening == "wake"
+    gate.set()
+    b.hear(quiet(12))
+    wait_until(lambda: b.sent == ["open spotify"], 5)
+    assert b.windows == ["wake"]
+
+
+def test_e01_not_the_name_that_jarvis_says(bench: Callable[..., Bench]) -> None:
+    b = bench()
+    asked = names(b)
+    b.mouth.begin("Once upon a time.")
+    slowly(b, [*quiet(20), *talk("jarvis", 20)])
+    b.mouth.end()
+    slowly(b, talk("jarvis", 20))
+    assert asked == [] and b.windows == []
 
 
 @pytest.mark.parametrize("apart, hits", [(11, 1), (12, 2)])

@@ -140,7 +140,7 @@ def wake_model() -> Any:
 def listener(tape: Tape, threshold: float, states: list[str], **parts: Any) -> Any:
     """The engine with these models. It writes down what it does about listening."""
     from jarvis.voice.engine import Voice
-    models = SimpleNamespace(voice=object(), loading=False, failed=[], is_call=None, **parts)
+    models = SimpleNamespace(voice=object(), loading=False, failed=[], is_call=None, begins_with_name=None, **parts)
     return Voice(microphone=tape, models=models, speaker=Mouth(), wake_threshold=threshold, send_text=lambda t: None, answer_card=lambda a, b: None,  # type: ignore[arg-type]
                  stop_everything=lambda: None, busy=lambda: False, emit=lambda e: None,
                  on_state=lambda part, value: states.append(value) if part == "listening" else None)
@@ -508,11 +508,13 @@ class Ears:
 @pytest.fixture
 def with_eleven(talk: Callable[..., Talk], studio: Studio, eleven: FakeElevenLabs, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Talk, Ears]]:
     from jarvis.voice.call import is_call
+    from jarvis.voice.name import begins_with_name
     whisper = NotAsked()
     j = talk(start=False, settings={"voice_id": "voice000000000000003", "voice_name": "Arthur"}, more={"JARVIS_ELEVENLABS_URL": eleven.url})
     monkeypatch.setattr("jarvis.voice.models.load_whisper", lambda folder: whisper)
     # It may still be asked whether Jarvis was called while it was speaking.
     monkeypatch.setattr("jarvis.voice.call.is_call", lambda _, sound, look=is_call: look(studio.whisper, sound))
+    monkeypatch.setattr("jarvis.voice.name.begins_with_name", lambda _, sound, look=begins_with_name: look(studio.whisper, sound))
     with open(j.paths.env_file, "a", encoding="utf-8") as file:
         file.write(f"ELEVENLABS_API_KEY={eleven.key}\n")
     j.app.start()

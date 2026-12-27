@@ -304,7 +304,6 @@ WAKE_WORDS = re.compile(
 # In a recording that began with the name it is one of the first words, however it is spelled.
 NAME_IS_WITHIN = 5
 LIKE_THE_NAME = 0.6
-SURELY_THE_NAME = 0.8
 
 
 def _plain(text: str) -> list[str]:
@@ -415,16 +414,6 @@ def _is_like_the_name(word: str) -> bool:
     )
 
 
-def place_of_name(text: str) -> Literal["called", "mentioned", ""]:
-    """Whether somebody talks to Jarvis or about it. Here the recording may hold anything, so the name has to be spelled
-    nearly right: "Travis" and "service" are other words."""
-    words = _plain(text.lower())
-    for at, word in enumerate(words):
-        if word in NAMES or SequenceMatcher(None, word, "jarvis").ratio() > SURELY_THE_NAME:
-            return "called" if not at or _is_made_of(words[:at], GREETINGS) else "mentioned"
-    return ""
-
-
 def is_stop(text: str, now: str = "") -> bool:
     """now: the language that the owner used last. Its words count too."""
     return " ".join(_normal(text)) in STOP_PHRASES or any(
@@ -513,13 +502,6 @@ def yes_or_no(text: str, now: str = "") -> Literal["yes", "no", "unclear"]:
     is_meant = not re.search(r"\?|\.\.\.|…|？|؟", text)
     return "yes" if is_meant and (is_yes or _is_made_of(words, YES_PHRASES)) else "unclear"
 
-
-# In front of the name they are part of the call.
-GREETINGS = _phrases(
-    "hey, hi, hello, ok, okay, yo, oh, so, and, now, well, alright, all right, right, yes, yeah, no, please, sorry, "
-    "thanks, thank you, listen, wake up, come on, good morning, good afternoon, good evening, good night, "
-    "are, arre, aray, array, haan, acha, accha, achha, suno, sun, sunna, oye, oi, yaar, bhai, namaste, shukriya"
-)
 
 # Said after a request, they change nothing about it.
 AFTERWORDS = _phrases(

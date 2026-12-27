@@ -46,7 +46,7 @@ C:\jarviss\
     pc\                   base.py  windows.py  dry_run.py  child.py  startup.py
     tools\                registry.py  apps.py  system.py  files.py  reading.py  extract.py  writing.py  senses.py  code.py  notes.py  startup.py  skills.py
     skills\               library.py  checks.py  runner.py  host.py  agents.py  prompts.py  builder.py
-    voice\                devices.py  models.py  text.py  speech.py  engine.py  call.py
+    voice\                devices.py  models.py  text.py  speech.py  engine.py  call.py  name.py
     ui\                   window.py  bridge.py  page.html  page.css  page.js  jarvis.ico
   tests\                  fake_claude.py  conftest.py  test_*.py
   models\                 never written
@@ -555,6 +555,7 @@ class Models:                                           # each part is None unti
     failed: list[Literal["voice", "whisper", "vad", "wake"]]
     def __init__(self, folder: Path) -> None            # Paths.models
     is_call: Callable[[np.ndarray], bool] | None        # whether the owner calls Jarvis in this sound (FEATURE-0B, 4); None without Whisper
+    begins_with_name: Callable[[np.ndarray], float] | None          # how probable the name is as the first word (7.1); None without Whisper
     def load(self, on_change: Callable[[], None]) -> None           # in the order of the first line
 
 # voice/text.py
@@ -2214,6 +2215,8 @@ Before faster-whisper is loaded, `voice/models.py` sets `CT2_PACKED_GEMM` to `0`
 | Jarvis is speaking | the last four scores together at least 11 times that; or at least that, and Whisper finds the name in the last 2 s (FEATURE-0B, 4) |
 
 **[tested]** "Hey Jarvis, ..." and "हे जार्विस, ..." spoken by 18 synthetic voices: at 0.5 it was heard in 51 of 51 English recordings, Indian speakers included, but only in 24 of 36 by Hindi voices; at 0.3 in 51 and 33. In 43 minutes of real recordings of Hindi sentences no score reached 0.2, and in 63 minutes of English ones a single sentence reached 0.30.
+
+**The name alone** (`voice/name.py`). While Jarvis is silent and waiting, the speech detector sees every frame. When somebody begins to speak after 5 quiet frames, Whisper gets what was heard from 4 frames before that until 8 frames after, on a thread of its own, so that "Hey Jarvis" needn't wait for it. If " Jarvis" has a probability of at least 0.03 as the first word, it is a hit; from 0.001 on Whisper is asked once more after 15 frames. The recording begins with the name, and what was said until the answer came counts as speech after the hit. **[tested]** with synthetic voices: 31 of 32 English sentences that begin with "Jarvis" and 9 of 12 by Hindi voices; of 130 other sentences, many with words like "Travis", "service" and "जल्दी", "Java is a nice language" and "Jervis Bay is beautiful" were taken for it once each. While Jarvis speaks, the name alone counts only where the wake model has a doubt (FEATURE-0B, 4). Without Whisper, only "Hey Jarvis" works.
 
 While Jarvis speaks, and for 1.0 s after, hits are ignored if the sentence being heard contains "jarvis". **[tested]** its own voice saying "Hey Jarvis" scores 0.998; its ordinary sentences stay under 0.05.
 
