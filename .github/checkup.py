@@ -1,0 +1,170 @@
+"""Runs Jarvis on a Windows machine of GitHub and lists its flaws. The workflow jarvis-checkup.yml calls it:
+
+    checkup.py models           fetches the speech models that installer/models.json names, and checks each one
+    checkup.py check OUT        runs `python -m jarvis --check`
+    checkup.py tests N OF OUT   runs one share of all test files, each in a process of its own
+    checkup.py report OUT       puts the results together as Markdown. The exit code is 1 if there are flaws.
+
+It never uses a real key: the tests bring their own stand-ins for Claude and ElevenLabs.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+HUD = Path(__file__).resolve().parent.parent / "design" / "hud"
+TESTS = HUD / "tests"
+LONGEST_FILE = 40 * 60      # seconds. A single test already ends itself earlier (tests/limits.py).
+MOST_SHOWN = 60             # GitHub cuts a summary off at 1 MB
+# A machine of GitHub has no key and no sound, so these lines of --check say nothing about Jarvis.
+ONLY_HERE = ("Key", "Microphone", "Loudspeaker")
+CHECK_LINE = re.compile(r"(OK|PROBLEM|NOT CHECKED)\s+(.{20})(.*)")
+
+
+def test_files() -> list[Path]:
+    return sorted(TESTS.glob("test_*.py"))
+
+
+def share(number: int, of: int) -> list[Path]:
+    """Share `number` (from 1) of the test files. The largest go first, each to the share that has least so far."""
+    shares: list[list[Path]] = [[] for _ in range(of)]
+    sizes = [0] * of
+    for file in sorted(test_files(), key=lambda f: (-f.stat().st_size, f.name)):
+        least = sizes.index(min(sizes))
+        shares[least].append(file)
+        sizes[least] += file.stat().st_size
+    return shares[number - 1]
+
+
+def fetch_models() -> int:
+    for model in json.loads((HUD / "installer" / "models.json").read_text(encoding="utf-8")):
+        file = HUD / "models" / model["file"]
+        if not file.exists():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            print("fetching", model["file"], flush=True)
+            urllib.request.urlretrieve(model["url"], file)
+        with file.open("rb") as content:
+            if hashlib.file_digest(content, "sha256").hexdigest() != model["sha256"]:
+                file.unlink()
+                sys.exit(f"{model['file']} isn't the file that models.json describes.")
+    return 0
+
+
+def run_check(out: Path) -> int:
+    out.mkdir(parents=True, exist_ok=True)
+    env = {**os.environ, "JARVIS_DRY_RUN": "1", "JARVIS_HIDDEN": "1", "JARVIS_DATA_DIR": str(out.resolve() / "root"), "PYTHONUTF8": "1"}
+    try:
+        done = subprocess.run([sys.executable, "-m", "jarvis", "--check"], cwd=HUD, env=env, stdout=subprocess.PIPE,
+                              stderr=subprocess.STDOUT, timeout=600)
+        text = done.stdout.decode("utf-8", "replace")
+    except subprocess.TimeoutExpired as late:
+        text = (late.stdout or b"").decode("utf-8", "replace") + "\nPROBLEM      The check itself    It hadn't ended after ten minutes.\n"
+    print(text)
+    (out / "check.txt").write_text(text, encoding="utf-8")
+    return 0
+
+
+def run_tests(number: int, of: int, out: Path) -> int:
+    """A file that crashes, or never ends, takes no other file with it."""
+    out = out.resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    for file in share(number, of):
+        with (out / f"{file.stem}.txt").open("wb") as output:
+            command = [sys.executable, "-m", "pytest", "-q", f"--junitxml={out / file.stem}.xml", str(file)]
+            try:
+                code = subprocess.run(command, cwd=HUD, stdout=output, stderr=subprocess.STDOUT, timeout=LONGEST_FILE).returncode
+                ended = f"exit code {code & 0xFFFFFFFF:#x}"
+            except subprocess.TimeoutExpired:
+                ended = f"stopped after {LONGEST_FILE // 60} minutes"
+        (out / f"{file.stem}.end").write_text(ended, encoding="utf-8")
+        print(f"{file.name}: {ended}", flush=True)
+    return 0
+
+
+def first_line(part: ET.Element) -> str:
+    lines = (part.get("message") or part.text or part.tag).strip().splitlines()
+    return lines[0][:300] if lines else part.tag
+
+
+def quoted(text: str) -> str:
+    return "`" + text.replace("`", "'") + "`"
+
+
+def missing_from_groups() -> list[str]:
+    groups = (TESTS / "run_groups.py").read_text(encoding="utf-8")
+    return [file.name for file in test_files() if f'"{file.name}"' not in groups]
+
+
+def report(out: Path) -> int:
+    check = next(iter(out.rglob("check.txt")), None)
+    lines = [m.groups() for m in map(CHECK_LINE.match, check.read_text(encoding="utf-8").splitlines()) if m] if check else []
+    problems = [(name.strip(), found) for status, name, found in lines if status == "PROBLEM" and name.strip() not in ONLY_HERE]
+    if not lines:
+        problems = [("The check itself", "It has printed no results.")]
+
+    results = {file.stem: file for file in out.rglob("test_*.xml")}
+    ends = {file.stem: file.read_text(encoding="utf-8") for file in out.rglob("test_*.end")}
+    passed = skipped = failed = 0
+    reasons: dict[str, list[str]] = {}
+    skips: dict[str, int] = {}
+    broken: list[str] = []
+    for file in test_files():
+        if file.stem not in results:
+            broken.append(f"{quoted(file.name)}: {ends.get(file.stem, 'never ran')}, no results")
+            continue
+        for case in ET.parse(results[file.stem]).getroot().iter("testcase"):
+            bad = [part for part in case if part.tag in ("failure", "error")]
+            skip = case.find("skipped")
+            if bad:
+                failed += 1
+                reasons.setdefault(first_line(bad[0]), []).append(f"{file.stem}::{case.get('name')}")
+            elif skip is not None:
+                skipped += 1
+                skips[first_line(skip)] = skips.get(first_line(skip), 0) + 1
+            else:
+                passed += 1
+
+    flaws = len(problems) + len(broken) + len(reasons)
+    page = ["# Jarvis checkup", "", f"**{flaws} flaws.** Tests: {passed} passed, {failed} failed, {skipped} skipped.", ""]
+    if problems:
+        page += ["## Jarvis's own check", "", *(f"- **{name}**: {found}" for name, found in problems), ""]
+    if broken:
+        page += ["## Test files that crashed or never ended", "", *(f"- {line}" for line in broken), ""]
+    if reasons:
+        page += ["## Failed tests, by reason", "", "A machine of GitHub is slower than a PC and has no sound or graphics chip, so read the reason before blaming Jarvis.", ""]
+        ordered = sorted(reasons.items(), key=lambda item: -len(item[1]))
+        for reason, tests in ordered[:MOST_SHOWN]:
+            more = f" and {len(tests) - 5} more" if len(tests) > 5 else ""
+            page.append(f"- {quoted(reason)}  \n  {', '.join(map(quoted, tests[:5]))}{more}")
+        if len(ordered) > MOST_SHOWN:
+            page.append(f"- and {len(ordered) - MOST_SHOWN} more reasons, in the files of this run")
+        page.append("")
+    forgotten = missing_from_groups()
+    if forgotten or skips:
+        page += ["## Not counted as flaws", ""]
+        if forgotten:
+            page.append(f"- `run_groups.py` leaves out {len(forgotten)} test files: {', '.join(map(quoted, forgotten))}")
+        page += [f"- skipped {count}: {quoted(reason)}" for reason, count in skips.items()]
+    print("\n".join(page))
+    return 1 if flaws else 0
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")     # type: ignore[union-attr]
+    match sys.argv[1:]:
+        case ["models"]:
+            sys.exit(fetch_models())
+        case ["check", folder]:
+            sys.exit(run_check(Path(folder)))
+        case ["tests", number, of, folder]:
+            sys.exit(run_tests(int(number), int(of), Path(folder)))
+        case ["report", folder]:
+            sys.exit(report(Path(folder)))
+    sys.exit(__doc__)
