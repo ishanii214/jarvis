@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-{{nonce}}'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Jarvis</title>
+<style>
+{{page.css}}
+</style>
+</head>
+<body data-state="starting">
+
+<main>
+  <section id="talk">
+    <!-- In the order of the Tab key. The style sheet puts the header on top. -->
+    <div id="log" role="log" aria-label="Conversation" tabindex="0"></div>
+    <div id="examples">
+      <p class="label">You could say</p>
+      <p>What's using up my memory?</p>
+      <p>Find the PDF about my lease and open it.</p>
+      <p>Remind me at five to call the bank.</p>
+      <p>Build a skill that sorts my photos by date.</p>
+    </div>
+    <p id="more" aria-hidden="true" hidden>More below</p>
+    <header>
+      <h1 class="label">Conversation</h1>
+      <button type="button" id="new" class="quiet">New conversation</button>
+    </header>
+    <div id="notices"></div>
+    <div id="card" role="dialog" aria-labelledby="card-title" hidden>
+      <div class="card-head">
+        <p class="label">Needs your OK</p>
+        <h2 id="card-title" tabindex="-1"></h2>
+      </div>
+      <div id="card-body" role="group" aria-label="Details" tabindex="0"></div>
+      <div class="card-foot">
+        <button type="button" id="card-yes" class="yes"></button>
+        <button type="button" id="card-remember"></button>
+        <button type="button" id="card-no">No</button>
+        <p class="card-end"><span id="card-more">More below</span> <span id="card-time"></span></p>
+      </div>
+    </div>
+    <p id="line" role="status" hidden></p>
+  </section>
+
+  <section id="core">
+    <button type="button" id="ring" aria-label="Talk to Jarvis" title="Click and talk (Ctrl+Space)">
+      <svg viewBox="-120 -120 240 240" aria-hidden="true">
+        <defs>
+          <radialGradient id="glow">
+            <stop class="glow-centre" offset="0"/>
+            <stop class="glow-middle" offset=".35"/>
+            <stop class="glow-edge" offset="1"/>
+          </radialGradient>
+        </defs>
+        <g class="ticks"></g>
+        <g class="outer"></g>
+        <g class="sweep"></g>
+        <g class="level"></g>
+        <g class="chase"></g>
+        <g class="inner"></g>
+        <circle class="rim" r="46"/>
+        <circle class="disc" r="40" fill="url(#glow)"/>
+      </svg>
+    </button>
+    <div class="state" role="status">
+      <p id="word">STARTING</p>
+      <p id="hint">Getting ready. You can type already.</p>
+    </div>
+  </section>
+
+  <section id="activity">
+    <header>
+      <h1 class="label">Activity</h1>
+    </header>
+    <div id="agents" class="resting">
+      <p class="build" hidden><span class="skill"></span> <span class="round"></span></p>
+      <p class="agent" data-doing="idle"><span class="mark"></span><b>Architect</b> <span class="doing"></span></p>
+      <p class="agent" data-doing="idle"><span class="mark"></span><b>Coder</b> <span class="doing"></span></p>
+      <p class="agent" data-doing="idle"><span class="mark"></span><b>Tester</b> <span class="doing"></span></p>
+      <p class="agent" data-doing="idle"><span class="mark"></span><b>Executor</b> <span class="doing"></span></p>
+    </div>
+    <ol id="steps" aria-label="Steps" tabindex="0"></ol>
+  </section>
+</main>
+
+<div id="countdown" role="alert" hidden>
+  <p></p>
+  <button type="button" id="countdown-stop">Stop it</button>
+</div>
+
+<div id="bar">
+  <button type="button" id="mic" class="switch" data-is="loading" disabled>Mic loading</button>
+  <button type="button" id="voice" class="switch" data-is="on">Voice on</button>
+  <div class="box">
+    <p id="next" role="status" hidden>Next: <span></span></p>
+    <textarea id="input" rows="1" placeholder="Type to Jarvis" aria-label="Type to Jarvis" autocomplete="off"
+      spellcheck="false"></textarea>
+  </div>
+  <button type="button" id="send" class="main">Send</button>
+  <button type="button" id="stop" disabled>Stop</button>
+</div>
+
+<footer>
+  <span data-value="time">--:--</span>
+  <span>Battery <b data-value="battery">--</b></span>
+  <span>CPU <b data-value="cpu">--</b></span>
+  <span>Memory <b data-value="memory">--</b></span>
+  <button type="button" id="voice-name" class="quiet" title="Choose Jarvis's voice" disabled>Voice: built-in</button>
+  <span class="cost" title="What Claude has cost since Jarvis started. ElevenLabs isn't included.">Claude, estimated
+    <b data-value="cost">--</b></span>
+</footer>
+
+<div id="key-panel" class="panel" role="dialog" aria-labelledby="key-title" hidden>
+  <div>
+    <h1 id="key-title">Connect Jarvis to Claude</h1>
+    <p>Jarvis thinks with Claude, and that needs a key from your Anthropic account. You only do this once.</p>
+    <ol>
+      <li>Open the key page, sign in or sign up, and create a key.</li>
+      <li>Copy it straight away. The page shows it only once.</li>
+      <li>Paste it here and save.</li>
+    </ol>
+    <button type="button" id="key-open">Open the key page</button>
+    <label for="key-input" class="label">Your key</label>
+    <div class="key-row">
+      <input id="key-input" type="password" placeholder="Press Ctrl+V to paste it" autocomplete="off"
+        spellcheck="false">
+      <button type="button" id="key-save" class="main">Save key</button>
+    </div>
+    <p id="key-status" class="panel-status" role="status"></p>
+    <p class="small">The key is kept in a file on this PC and is only ever sent to Anthropic. Using Claude costs money,
+      and a new account needs some credit before Jarvis can answer. You add it on the same site, under Billing. A
+      Claude subscription doesn't pay for Jarvis by itself, but Max, Ultra and Team come with monthly API credit: claim
+      it on claude.ai, in the settings under Billing.</p>
+  </div>
+</div>
+
+<div id="voice-panel" class="panel" role="dialog" aria-labelledby="voice-title" hidden>
+  <div>
+    <h1 id="voice-title" tabindex="-1">Jarvis's voice</h1>
+    <div id="voice-form">
+      <p>ElevenLabs can give Jarvis a more natural voice<span id="voice-hindi" hidden>, and with it Jarvis also
+        understands and speaks Hindi</span>. That needs a key from your ElevenLabs account. Without one, Jarvis keeps
+        its built-in voice.</p>
+      <ol>
+        <li>Open the key page, sign in and create a key. If you are asked what it may do, allow text to speech, speech
+          to text and reading voices.</li>
+        <li>Copy it straight away. The page shows it only once.</li>
+        <li>Paste it here and save.</li>
+      </ol>
+      <button type="button" id="voice-open">Open the key page</button>
+      <label for="voice-key" class="label">Your ElevenLabs key</label>
+      <div class="key-row">
+        <input id="voice-key" type="password" placeholder="Press Ctrl+V to paste it" autocomplete="off"
+          spellcheck="false">
+        <button type="button" id="voice-save" class="main">Save key</button>
+      </div>
+    </div>
+    <div id="voice-choice">
+      <div id="voice-list" role="radiogroup" aria-labelledby="voice-title"></div>
+      <div class="panel-links">
+        <button type="button" id="voice-library" class="quiet">Open the voice library</button>
+        <button type="button" id="voice-change" class="quiet">Use another key</button>
+      </div>
+    </div>
+    <p id="voice-status" class="panel-status" role="status"></p>
+    <div class="small">
+      <p>With ElevenLabs, what you say after "Hey Jarvis" or while Jarvis waits for your answer goes to ElevenLabs as
+        sound, and so does the text Jarvis reads aloud. ElevenLabs keeps both in the history of your account. Until
+        "Hey Jarvis", nothing you say leaves this PC.</p>
+      <p>It uses the credit of that account, and a free account may not be enough. You have to be 18 or older. The key
+        is kept in a file on this PC and is only ever sent to ElevenLabs.</p>
+    </div>
+    <div class="panel-foot">
+      <button type="button" id="voice-built-in">Use the built-in voice</button>
+      <button type="button" id="voice-done"></button>
+    </div>
+    <p id="voice-later" hidden>You can also do this later: press "Voice: built-in" at the bottom of the window.</p>
+  </div>
+</div>
+
+<script nonce="{{nonce}}">
+{{page.js}}
+</script>
+</body>
+</html>

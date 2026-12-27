@@ -1,0 +1,657 @@
+:root {
+  --bg: #060B12;
+  --field: #0B1520;
+  --raised: #112131;
+  --text: #DCE8F2;
+  --muted: #93A9BA;
+  --cyan: #4FD8FF;
+  --amber: #FFB547;
+  --red: #FF8078;
+  --on-cyan: #04202B;
+  --on-amber: #2A1700;
+  --edge: #55748C;
+  --focus: #F4FAFF;
+  --rule: #1E3346;
+  --dim: #25607A;
+  --unlit: #17303F;
+  --selection: #1D5A75;
+  /* Nirmala UI has the Hindi letters. */
+  --plain: "Segoe UI", "Nirmala UI", sans-serif;
+  --panel: Bahnschrift, "Segoe UI", "Nirmala UI", sans-serif;
+  --code: "Cascadia Mono", Consolas, "Nirmala UI", monospace;
+}
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+[hidden] { display: none !important; }
+::selection { background: var(--selection); color: var(--text); }
+
+body {
+  --signal: var(--cyan);
+  --quiet: var(--dim);
+  height: 100vh;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto auto 28px;
+  background: var(--bg);
+  color: var(--text);
+  font: 15px/22.5px var(--plain);
+}
+body[data-state="approval"], body[data-state="no_key"] { --signal: var(--amber); --quiet: #7A5A26; }
+body[data-state="error"] { --signal: var(--red); --quiet: #7D3F3C; }
+
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--edge) content-box; border: 3px solid transparent; }
+
+.label {
+  font: 600 12px/16px var(--panel);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+/* Small lamps, before steps, agents and switches */
+.mark, .switch::before {
+  width: 8px;
+  height: 8px;
+  background: var(--unlit);
+  border: 1px solid var(--edge);
+}
+
+/* Buttons */
+
+button {
+  height: 32px;
+  /* Bahnschrift stands a little high in its line. */
+  padding: 2px 14px 0;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: var(--raised);
+  color: var(--text);
+  font: 600 13px/18px var(--panel);
+  letter-spacing: .02em;
+  white-space: nowrap;
+  cursor: pointer;
+}
+button:hover { border-color: var(--muted); }
+button:active { background: var(--rule); }
+
+button.main { background: var(--cyan); border-color: var(--cyan); color: var(--on-cyan); }
+button.yes { background: var(--amber); border-color: var(--amber); color: var(--on-amber); }
+button.main:hover, button.yes:hover { border-color: var(--focus); }
+button:disabled, button.main:disabled {
+  background: none;
+  border-color: var(--edge);
+  color: var(--muted);
+  cursor: default;
+}
+
+button.quiet {
+  height: auto;
+  padding: 5px 6px 3px;
+  background: none;
+  border-color: transparent;
+  color: var(--cyan);
+}
+button.quiet:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Columns */
+
+main {
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 296px 272px;
+}
+#countdown { grid-row: 2; }
+#bar { grid-row: 3; }
+footer { grid-row: 4; }
+section { min-width: 0; min-height: 0; }
+section + section { border-left: 1px solid var(--rule); }
+
+header {
+  height: 40px;
+  padding: 0 16px 0 20px;
+  display: grid;
+  grid-auto-flow: column;
+  align-content: center;
+  align-items: baseline;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--rule);
+  background: repeating-linear-gradient(90deg, var(--rule) 0 1px, transparent 1px 12px) bottom / 100% 4px no-repeat;
+}
+#new { margin-right: -3px; }
+/* Stands in for the button in the other header, so that both titles are on one line. */
+#activity header::after {
+  content: "\200b";
+  padding: 5px 0 3px;
+  border: 1px solid transparent;
+  font: 600 13px/18px var(--panel);
+}
+
+/* The conversation */
+
+#talk {
+  display: grid;
+  grid-template: 40px auto minmax(0, 1fr) auto / minmax(0, 1fr);
+}
+#talk header { grid-area: 1 / 1; }
+#notices { grid-area: 2 / 1; }
+#log, #examples, #more { grid-area: 3 / 1; }
+#card { grid-area: 2 / 1 / 4 / 2; }
+#line { grid-area: 4 / 1; }
+
+/* What scrolls fills its pane, so its focus ring goes inside. */
+#log, #steps, #card-body { outline-offset: -2px; }
+#log { overflow-y: auto; padding: 16px 20px 20px; overflow-wrap: anywhere; }
+/* The browser would hold on to what is in sight, while the box itself goes along with what is new. */
+.follows { overflow-anchor: none; }
+#log:not(:empty) + #examples { display: none; }
+#examples { align-self: end; padding: 0 20px 20px; color: var(--muted); pointer-events: none; }
+#examples .label { margin-bottom: 8px; }
+/* Lies over the last line in sight, but not over the scrollbar. */
+#more {
+  align-self: end;
+  margin-right: 10px;
+  padding: 24px 10px 8px;
+  text-align: right;
+  font: 12px/16px var(--panel);
+  color: var(--cyan);
+  background: linear-gradient(transparent, var(--bg) 20px);
+  pointer-events: none;
+}
+
+.turn { max-width: 800px; }
+.turn + .turn { margin-top: 20px; }
+.turn > .label { margin-bottom: 4px; }
+.turn > .label time { letter-spacing: .04em; }
+.turn.jarvis, .turn.problem { padding-left: 14px; border-left: 2px solid var(--dim); }
+.turn.jarvis.open { border-color: var(--cyan); }
+.turn.problem { border-color: var(--red); }
+.turn.problem .label { color: var(--red); }
+.turn.problem button { margin-top: 10px; }
+.said { white-space: pre-wrap; }
+.note { font-size: 13px; line-height: 18px; color: var(--muted); }
+.stopped { font: 12px/16px var(--panel); color: var(--muted); }
+.turn > * + .stretch, .turn > * + .note, .turn > * + .stopped { margin-top: 8px; }
+.turn > .label + * { margin-top: 0; }
+
+.stretch > * + * { margin-top: 8px; }
+.stretch > p:first-child { font-size: 18px; line-height: 27px; }
+.stretch h3 { font-size: 15px; font-weight: 600; line-height: 22.5px; }
+.stretch > * + h3 { margin-top: 16px; }
+.stretch :is(ul, ol) { padding-left: 22px; }
+.stretch li + li, .stretch li > * + * { margin-top: 4px; }
+.stretch li::marker { color: var(--muted); }
+.stretch blockquote { padding-left: 12px; border-left: 2px solid var(--rule); color: var(--muted); }
+.stretch blockquote > * + * { margin-top: 8px; }
+.stretch strong { font-weight: 600; }
+.stretch code { font: 350 13px/19px var(--code); }
+.stretch :not(pre) > code { padding: 1px 4px; background: var(--field); }
+.stretch pre {
+  padding: 10px 12px;
+  background: var(--field);
+  border: 1px solid var(--rule);
+  white-space: pre-wrap;
+}
+.table { overflow-x: auto; }
+.stretch table { border-collapse: collapse; font-size: 14px; line-height: 20px; overflow-wrap: normal; }
+.stretch :is(th, td) {
+  padding: 4px 16px 4px 0;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+.stretch th { font-weight: 600; color: var(--muted); }
+.stretch tr > :last-child { padding-right: 0; }
+
+button.link {
+  display: inline;
+  height: auto;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--cyan);
+  font: inherit;
+  letter-spacing: 0;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+button.link:hover { text-decoration: underline; text-underline-offset: 3px; }
+button.link span { color: var(--muted); }
+
+.sources { margin-top: 10px; }
+.sources ul { display: flex; flex-wrap: wrap; gap: 0 10px; margin-left: -6px; list-style: none; }
+.sources li { min-width: 0; }
+.sources button { max-width: 100%; padding: 5px 6px; text-align: left; white-space: normal; overflow-wrap: anywhere; }
+.sources button span { font-weight: 400; color: var(--muted); }
+
+/* Above the conversation, and the line below it */
+
+#notices { max-height: 240px; overflow-y: auto; }
+.notice {
+  padding: 8px 13px 8px 20px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+  background: var(--field);
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+.notice.reminder { padding-left: 18px; border-left: 2px solid var(--cyan); }
+.notice div { display: flex; }
+
+#line {
+  padding: 8px 20px;
+  border-top: 1px solid var(--rule);
+  background: var(--field);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+/* The card */
+
+#card {
+  min-height: 0;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  border-top: 3px solid var(--amber);
+  background: var(--bg);
+}
+.card-head { padding: 16px 20px 12px; }
+.card-head .label { color: var(--amber); }
+/* It gets the focus so that it is read out. Nothing can be pressed there, so a ring would only look wrong. */
+#card-title {
+  margin-top: 6px;
+  outline: none;
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 25px;
+  overflow-wrap: anywhere;
+}
+#card-body { overflow-y: auto; padding: 0 20px 16px; overflow-wrap: anywhere; }
+.row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 1fr);
+  gap: 12px;
+  padding: 4px 0;
+  font-size: 14px;
+  line-height: 20px;
+}
+.row dt { color: var(--muted); }
+.row dd { white-space: pre-wrap; }
+.block { margin-top: 12px; }
+.block .label { margin-bottom: 6px; }
+.block pre {
+  padding: 8px 0;
+  background: var(--field);
+  border: 1px solid var(--rule);
+  counter-reset: line;
+  font: 350 13px/19px var(--code);
+  white-space: pre-wrap;
+}
+.block pre.words { padding: 8px 12px; font: 14px/20px var(--plain); }
+.code-line {
+  display: block;
+  position: relative;
+  min-height: 19px;
+  padding: 0 12px 0 48px;
+  border-left: 2px solid transparent;
+}
+.code-line::before {
+  counter-increment: line;
+  content: counter(line);
+  position: absolute;
+  left: 0;
+  width: 36px;
+  text-align: right;
+  color: var(--muted);
+}
+.code-line.added { border-left-color: var(--cyan); }
+.code-line.removed { border-left-color: var(--red); }
+.code-line.place { padding-left: 12px; color: var(--muted); }
+.code-line.place::before { content: none; }
+
+.card-foot {
+  padding: 12px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--rule);
+}
+.card-foot button { max-width: 100%; }
+.card-end {
+  margin-left: auto;
+  text-align: right;
+  font: 12px/16px var(--panel);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.card-end span { display: block; }
+#card-more { color: var(--amber); }
+
+/* The reactor */
+
+#core {
+  padding: 0 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+/* The middle of the window as it usually is, so that the reactor stays in its place while the input grows. */
+#core::before { content: ""; flex: 0 1 calc((100vh - 433px) / 2); }
+/* The ring is a button: a click on it says "Hey Jarvis". */
+#ring { flex: none; width: 264px; height: 264px; padding: 0; border: 0; border-radius: 50%; background: none; }
+#ring:hover:not(:disabled) .rim { stroke: var(--signal); }
+svg { display: block; width: 100%; height: 100%; }
+.state { margin-top: 12px; text-align: center; }
+#word { font: 22px/28px var(--panel); letter-spacing: .06em; color: var(--signal); }
+#hint {
+  max-width: 248px;
+  min-height: 36px;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+  text-wrap: balance;
+}
+
+svg :is(path, circle, line) { fill: none; transition: stroke .2s; }
+.ticks line { stroke: var(--rule); stroke-width: 1px; }
+.ticks .fifth { stroke: var(--edge); }
+.outer path { stroke: var(--quiet); stroke-width: 5px; }
+.outer .bright { stroke: var(--signal); }
+.sweep circle { stroke: var(--signal); stroke-width: 1.5px; }
+.level path { stroke: var(--unlit); stroke-width: 12px; transition: none; }
+.level .lit { stroke: var(--signal); }
+.chase path { stroke: var(--signal); stroke-width: 12px; }
+.inner path { stroke: var(--quiet); stroke-width: 2px; }
+.rim { stroke: var(--quiet); stroke-width: 1px; }
+svg .disc { fill: url(#glow); opacity: 1; transition: transform 80ms linear, opacity .2s; }
+.glow-centre { stop-color: #EAFBFF; stop-opacity: .95; }
+.glow-middle { stop-color: var(--signal); stop-opacity: .8; }
+.glow-edge { stop-color: var(--signal); stop-opacity: 0; }
+body:is([data-state="starting"], [data-state="no_key"], [data-state="idle"]) {
+  .disc { opacity: .55; }
+  /* White that is only half there would look grey next to the colour around it. */
+  .glow-centre { stop-color: color-mix(in srgb, #EAFBFF 40%, var(--signal)); }
+}
+
+/* In steps that are smaller than a pixel. Smooth movement would cost twice the work. */
+.outer { animation: turn 60s steps(900) infinite; }
+.sweep { animation: turn 40s steps(600) infinite reverse; }
+.inner { animation: turn 90s steps(1350) infinite; }
+.chase { visibility: hidden; }
+body[data-state="thinking"] .chase { visibility: visible; animation: turn 1.4s linear infinite; }
+@keyframes turn { to { transform: rotate(360deg); } }
+
+/* Activity */
+
+#activity { display: grid; grid-template-rows: 40px auto minmax(0, 1fr); }
+#agents {
+  padding: 12px 20px;
+  display: grid;
+  gap: 4px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 13px;
+  line-height: 18px;
+}
+.build {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.round { flex: none; font: 12px/18px var(--panel); }
+.agent {
+  min-height: 20px;
+  display: grid;
+  grid-template-columns: 10px 78px minmax(0, 1fr);
+  gap: 8px;
+  align-items: baseline;
+  color: var(--muted);
+}
+.agent b { font: 600 13px/18px var(--panel); }
+/* Rows stay in line whether or not an agent has something to say. */
+.agent .doing::before { content: "\200b"; }
+.agent[data-doing="working"] { color: var(--text); }
+.agent[data-doing="working"] .mark { background: var(--cyan); border-color: var(--cyan); }
+.agent[data-doing="done"] .mark { background: var(--dim); border-color: var(--cyan); }
+.agent[data-doing="failed"] .mark { background: var(--red); border-color: var(--red); }
+
+#steps {
+  overflow-y: auto;
+  padding: 10px 20px;
+  list-style: none;
+  font-size: 13px;
+  line-height: 18px;
+  overflow-wrap: anywhere;
+}
+#steps:empty::before {
+  content: "What Jarvis does shows up here.";
+  display: block;
+  padding: 6px 0;
+  color: var(--muted);
+}
+.step {
+  padding: 6px 0;
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto;
+  gap: 0 8px;
+  align-items: baseline;
+}
+.step .how { font: 12px/18px var(--panel); color: var(--muted); font-variant-numeric: tabular-nums; }
+.step small { grid-column: 2 / 4; font-size: 12px; line-height: 17px; color: var(--muted); }
+.step[data-status="running"] .mark { background: var(--cyan); border-color: var(--cyan); }
+.step[data-status="running"] .how, .step[data-status="waiting"] .how { color: var(--text); }
+.step[data-status="waiting"] .mark { background: var(--amber); border-color: var(--amber); }
+.step[data-status="done"] .mark { background: var(--dim); border-color: var(--cyan); }
+.step[data-status="failed"] .mark { background: var(--red); border-color: var(--red); }
+
+/* The bottom: countdown, input and status */
+
+#countdown {
+  padding: 10px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-top: 1px solid var(--rule);
+  background: var(--field);
+  font-variant-numeric: tabular-nums;
+}
+/* The last seconds are as urgent as a card. */
+#countdown.last { border-top: 3px solid var(--amber); }
+
+#bar {
+  padding: 12px 20px;
+  display: grid;
+  grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+  gap: 10px;
+  align-items: end;
+  border-top: 1px solid var(--rule);
+}
+#bar button { min-width: 72px; height: 40px; }
+.switch { display: flex; align-items: center; gap: 8px; }
+.switch::before { content: ""; flex: none; margin-top: -2px; }
+.switch[data-is="on"]::before { background: var(--cyan); border-color: var(--cyan); }
+.switch[data-is="unavailable"]::before { background: var(--red); border-color: var(--red); }
+
+.box { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+#next {
+  overflow: hidden;
+  /* In line with what is typed below it, and with room for the low marks of Hindi letters */
+  padding: 3px 13px;
+  margin: -3px 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#next span { color: var(--text); }
+#input {
+  width: 100%;
+  min-height: 40px;
+  max-height: 128px;
+  field-sizing: content;
+  resize: none;
+  padding: 7.75px 12px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+}
+::placeholder { color: var(--muted); opacity: 1; }
+
+footer {
+  padding: 0 20px;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  border-top: 1px solid var(--rule);
+  font: 12px/16px var(--panel);
+  color: var(--muted);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+footer :is(b, [data-value="time"]) { font-weight: 400; color: var(--text); }
+#voice-name {
+  /* Its text stands as far from the others as they do from each other. The height leaves room for Hindi's low marks. */
+  margin: -2px -7px;
+  height: 24px;
+  outline-offset: 0;
+  max-width: 200px;
+  overflow: hidden;
+  padding: 1px 6px;
+  font: inherit;
+  letter-spacing: 0;
+  text-overflow: ellipsis;
+}
+#voice-name:disabled { border-color: transparent; text-decoration: none; }
+.cost { margin-left: auto; }
+
+/* What covers the window: the first run, and the voice */
+
+.panel {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow-y: auto;
+  display: grid;
+  padding: 24px;
+  background: var(--bg);
+}
+.panel > div { width: 100%; max-width: 480px; margin: auto; }
+.panel h1 { margin-bottom: 12px; outline: none; font: 26px/32px var(--panel); }
+.panel ol { margin: 12px 0 16px; padding-left: 20px; }
+.panel li { padding-left: 4px; }
+.panel li::marker { color: var(--muted); }
+.panel .label { display: block; margin: 24px 0 6px; }
+.key-row { display: flex; gap: 10px; }
+.key-row button { height: 40px; }
+.key-row input {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: var(--field);
+  color: var(--text);
+  /* The eye that shows the key would be black otherwise. */
+  color-scheme: dark;
+  font: inherit;
+}
+.panel-status { min-height: 36px; margin: 8px 0 12px; font-size: 13px; line-height: 18px; color: var(--muted); }
+.panel-status[data-kind="error"] { color: var(--red); }
+.panel-status[data-kind="ok"] { color: var(--cyan); }
+.panel p { text-wrap: pretty; }
+.small {
+  padding-top: 12px;
+  border-top: 1px solid var(--rule);
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--muted);
+}
+.small p + p { margin-top: 8px; }
+.panel-links { display: flex; flex-wrap: wrap; gap: 0 10px; margin: 8px 0 0 -7px; }
+.panel-foot { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px; }
+#voice-later { margin-top: 12px; font-size: 13px; line-height: 18px; color: var(--muted); }
+
+/* Its rows */
+
+#voice-list { border-top: 1px solid var(--rule); }
+.voice-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  border-bottom: 1px solid var(--rule);
+}
+.voice-row label {
+  display: grid;
+  grid-template-columns: 12px minmax(0, 1fr);
+  gap: 10px;
+  padding: 7px 0;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.voice-row input {
+  appearance: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  background: var(--unlit);
+  cursor: pointer;
+}
+.voice-row input:checked { border: 3px solid var(--unlit); outline: 1px solid var(--cyan); background: var(--cyan); }
+.voice-row .about { margin-left: 6px; font-size: 13px; color: var(--muted); }
+
+@media (max-width: 959px) {
+  main { grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 248px; }
+  #talk { grid-row: 1 / 3; }
+  #core { padding: 10px 12px 6px; }
+  #core::before { content: none; }
+  #ring { width: 148px; height: 148px; }
+  .state { margin-top: 4px; }
+  #word { font-size: 18px; line-height: 24px; }
+  #activity { grid-column: 2; grid-template-rows: 32px auto minmax(0, 1fr); border-top: 1px solid var(--rule); }
+  #activity header { height: 32px; }
+  #agents { padding-block: 8px; gap: 2px; }
+  #agents.resting { grid-template-columns: 1fr 1fr; }
+  #agents.resting .agent { grid-template-columns: 10px auto; }
+  #agents.resting .doing { display: none; }
+  #steps { padding-block: 4px; }
+  footer { gap: 16px; }
+  #voice-name { max-width: 130px; }
+}
+
+/* On a low screen the voice panel moves together, so that its buttons are seen without scrolling. */
+@media (max-height: 690px) {
+  #voice-panel { padding-block: 12px; }
+  #voice-panel h1 { margin-bottom: 8px; }
+  #voice-panel ol { margin: 8px 0 12px; }
+  #voice-panel .label { margin-top: 14px; }
+  #voice-panel .panel-status { margin: 4px 0 6px; }
+  #voice-panel .small { padding-top: 8px; }
+  #voice-panel .small p + p { margin-top: 4px; }
+  #voice-panel .panel-foot { margin-top: 12px; }
+  #voice-later { margin-top: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, svg * { animation: none !important; transition: none !important; }
+}
