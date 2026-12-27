@@ -140,7 +140,7 @@ def wake_model() -> Any:
 def listener(tape: Tape, threshold: float, states: list[str], **parts: Any) -> Any:
     """The engine with these models. It writes down what it does about listening."""
     from jarvis.voice.engine import Voice
-    models = SimpleNamespace(voice=object(), loading=False, failed=[], **parts)
+    models = SimpleNamespace(voice=object(), loading=False, failed=[], is_call=None, begins_with_name=None, **parts)
     return Voice(microphone=tape, models=models, speaker=Mouth(), wake_threshold=threshold, send_text=lambda t: None, answer_card=lambda a, b: None,  # type: ignore[arg-type]
                  stop_everything=lambda: None, busy=lambda: False, emit=lambda e: None,
                  on_state=lambda part, value: states.append(value) if part == "listening" else None)
@@ -507,9 +507,14 @@ class Ears:
 
 @pytest.fixture
 def with_eleven(talk: Callable[..., Talk], studio: Studio, eleven: FakeElevenLabs, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Talk, Ears]]:
+    from jarvis.voice.call import is_call
+    from jarvis.voice.name import begins_with_name
     whisper = NotAsked()
     j = talk(start=False, settings={"voice_id": "voice000000000000003", "voice_name": "Arthur"}, more={"JARVIS_ELEVENLABS_URL": eleven.url})
     monkeypatch.setattr("jarvis.voice.models.load_whisper", lambda folder: whisper)
+    # It may still be asked whether Jarvis was called while it was speaking.
+    monkeypatch.setattr("jarvis.voice.call.is_call", lambda _, sound, look=is_call: look(studio.whisper, sound))
+    monkeypatch.setattr("jarvis.voice.name.begins_with_name", lambda _, sound, look=begins_with_name: look(studio.whisper, sound))
     with open(j.paths.env_file, "a", encoding="utf-8") as file:
         file.write(f"ELEVENLABS_API_KEY={eleven.key}\n")
     j.app.start()
@@ -692,7 +697,10 @@ def test_g03_its_name_alone(talk: Callable[..., Talk], studio: Studio) -> None:
     begins = shutting_down(j)
     said = len(output(j))
     j.hear(0.3, studio.say("Hey Jarvis."))
-    wait_until(lambda: chimes(output(j)[said:]), 15, "the chime")
+    try:
+        wait_until(lambda: chimes(output(j)[said:]), 15, "the chime")
+    except AssertionError:
+        pytest.fail(f"no chime, but {studio.words(output(j)[said:])} after {asked_since(j, begins)}")
     assert lasted(j, begins) < 28
     studio.wait_for("stays on", j, 20, said)
     assert not switched_off(j) and asked_since(j, begins) == []
@@ -966,23 +974,23 @@ def test_e20_spoken_hindi(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyP
 # E9: its own name
 # ---------------------------------------------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("sentence, hit", [("I am Jarvis.", False), ("Hello.", True)])
+@pytest.mark.parametrize("sentence, hit", [("I am Jarvis.", False), ("Hello, this is a sentence that takes a few seconds.", True)])
 def test_e09_its_own_name(talk: Callable[..., Talk], monkeypatch: pytest.MonkeyPatch, sentence: str, hit: bool) -> None:
     import openwakeword.model
     score = [0.0]
     monkeypatch.setattr(openwakeword.model, "Model", lambda *a, **k: SimpleNamespace(predict=lambda frame: {"hey_jarvis": score[0]}))
     j = talk().ready()
     mark = j.send(f"say {sentence}")
+    j.events.until("state", mark, 20, state="speaking")
     wait_until(lambda: len(output(j)) > 0, 20, "the beginning of the sentence")
     score[0] = 0.9
-    wait_until(lambda: len(output(j)) > 0.5 * OUT or j.state != "speaking", 10)
-    was_hit = j.events.find("state", mark, state="listening") is not None
-    if not hit:
-        j.events.wait(lambda: j.state != "speaking", 10, "the end of the sentence")
-        time.sleep(0.6)
-        was_hit = j.events.find("state", mark, state="listening") is not None
+    # Jarvis falls silent a moment before it shows that it listens, and after its own name nothing comes of the hit for a second.
+    j.events.wait(lambda: j.state != "speaking", 10, "the end of the sentence")
+    time.sleep(0.6)
     score[0] = 0.0
-    assert was_hit is hit
+    said_to_the_end = len(output(j)) > 2 * OUT
+    assert (j.events.find("state", mark, state="listening") is not None) is hit
+    assert not (hit and said_to_the_end), "it was interrupted"
     j.rest()
 
 

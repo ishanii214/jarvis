@@ -12,6 +12,7 @@ Version 1.0.1. It comes after the first version has passed, before ElevenLabs, b
 |---|---|
 | `voice/echo.py` | new: `OwnVoice`, `EchoFilter`. Written and measured by the orchestrator, in `scratchpad\dev\prepared\jarvis\voice\echo.py`. Copy it; changes to its numbers need new measurements |
 | `voice/devices.py` | both devices get the one `OwnVoice` (section 3) |
+| `voice/call.py` | new: whether Whisper finds a call in the last 2 s (section 4) |
 | `voice/engine.py` | the threshold over its own voice, and a second look at short recordings (section 4) |
 | `app.py` | makes the `OwnVoice` and gives it to `make_microphone()` and `make_loudspeaker()` |
 | `README.md` | the sentence about interrupting (section 6) |
@@ -68,8 +69,20 @@ It needs 7 to 13% of one core while Jarvis talks, and 1.3 MB.
 
 ## 4. The engine
 
-- While Jarvis speaks, the last four scores are added up, and together they have to be at least 3.5 times `wake_threshold`: 1.05 with the default of 0.3. A piece of its own voice that looks like the name does so for one frame, the owner's call for several. **[tested]** with the recorded scores of 76 calls over its own voice: 64 found and 1 false hit, where a single score of 0.2 found 69 and had 5 false ones. The hit comes 0.11 s later that way, so the recording begins 4 frames before it instead of 3.
-- After a hit over its own voice, the recording begins 4 frames before the hit. The window also keeps the 14 frames before it. If Whisper's text isn't a spoken stop and the recording has at most 15 speech frames (1.2 s), Whisper gets it once more, from the 14 frames on. If that is a spoken stop after `after_name()`, it counts. Otherwise the first text is used. But if its `avg_logprob` is below -0.5, it may have been a "stop" all the same, and sent to Claude it would begin a request that nobody has made: then the chime sounds and a new window opens, as after the name alone. By then Jarvis is silent, and what is said now counts as always. **[tested]** with 46 short calls over its own voice by 9 voices: of 7 "stops" that came out as something else 6 get the chime, and so do 4 of 5 commands that were misheard; 2 of 4 that were right have to be said again.
+- While Jarvis speaks, the last four scores are added up. At 11 times `wake_threshold` together (3.3 with the default of 0.3) it was the name. Where they only reach the threshold, it may have been: then Whisper gets the last 2 s (`voice/call.py`), 3 frames later and, if it doesn't find the name, 6 frames later. It counts as a call when "Hey" has a probability of at least 0.03 as the first word, or "Jarvis" one of at least 0.0005 behind it or as the first word. While Whisper is missing, and while a window is open, 3.5 times the threshold has to do, as before.
+
+  Whisper has to get its usual 30 s, most of them empty. With 2 to 4 s it no longer heard the name in what is left after the filter. A look takes about 1 s on one core, and the owner's words wait in the microphone's queue meanwhile.
+
+  **[tested]** in the simulated room, Jarvis 8 dB louder, with the engine's own rule and the same Whisper model:
+
+  | | 3.5 times the threshold | with Whisper |
+  |---|---|---|
+  | 195 calls, some of them used to choose the numbers | 138 found | 164 found |
+  | of these, 91 new calls that weren't | 63 found | 76 found |
+  | its own voice, 58 min | 10 false hits | none |
+
+  Hindi voices gain the most, and are still missed most often. In 52 minutes of its own voice "Hey" stayed below 0.004 and "Jarvis" below 0.00003.
+- After a hit over its own voice, the recording begins 4 frames before the hit, and by as many frames earlier as the look at the call has taken beyond the first. The window also keeps the 10 frames before that. If Whisper's text isn't a spoken stop and the recording has at most 15 speech frames (1.2 s), Whisper gets it once more, from the 14 frames on. If that is a spoken stop after `after_name()`, it counts. Otherwise the first text is used. But if its `avg_logprob` is below -0.5, it may have been a "stop" all the same, and sent to Claude it would begin a request that nobody has made: then the chime sounds and a new window opens, as after the name alone. By then Jarvis is silent, and what is said now counts as always. **[tested]** with 46 short calls over its own voice by 9 voices: of 7 "stops" that came out as something else 6 get the chime, and so do 4 of 5 commands that were misheard; 2 of 4 that were right have to be said again.
 
   **[tested]** the whole way, with Jarvis 8 dB louder: the name was found in 32 of 36 recordings of "stop", "stop it" and "cancel that"; the stop was understood in 20 of the 32 from 3 frames, in 14 from 14, in 25 from one of both.
 - SPEC 7.1's rule for its own name stays: no hit while the sentence contains "jarvis", and 1 s after.

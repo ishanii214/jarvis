@@ -14,7 +14,7 @@ Reminders sound only while Jarvis is open and the PC is awake. "Hey Jarvis, star
 
 ## What to say
 
-Say "Hey Jarvis" and then what you want, in one breath or after the short chime. Or click the ring and talk: that also works with the microphone switched off, which then opens for this one sentence. After an answer you can carry on for six seconds without saying the name again, up to five times in a row. Typing works at any time. What you type while Jarvis is still busy waits its turn. Jarvis calls you "sir"; if you'd like something else, say "Hey Jarvis, call me ..." and it remembers.
+Say "Hey Jarvis", or only "Jarvis", and then what you want, in one breath or after the short chime. "Jarvis" alone has to be the first word after a short pause, and Jarvis notices it a little later. Or click the ring and talk: that also works with the microphone switched off, which then opens for this one sentence. After an answer you can carry on for six seconds without saying the name again, up to five times in a row. Typing works at any time. What you type while Jarvis is still busy waits its turn. Jarvis calls you "sir"; if you'd like something else, say "Hey Jarvis, call me ..." and it remembers.
 
 - "Hey Jarvis, what's using up my memory?" "What am I holding?" "What does this error on my screen mean?"
 - "Hey Jarvis, find the PDF about my lease and sum it up." "Make a PowerPoint about solar energy with eight slides." "Put my costs of this month into an Excel file, with a chart."
@@ -106,7 +106,7 @@ Say what it is for, and a window opens in which the site grows while Jarvis buil
 
 ## What leaves this PC
 
-- The Mic and Voice buttons switch listening and speaking off. With the mic off, the microphone is really closed. The microphone is on from the first start. Until it hears "Hey Jarvis", sound is only checked in memory. What you say after that is turned into text here and only the text is sent, unless you use ElevenLabs (see above). Jarvis never saves sound.
+- The Mic and Voice buttons switch listening and speaking off. With the mic off, the microphone is really closed. The microphone is on from the first start. Until it hears "Hey Jarvis" or "Jarvis", sound is only checked in memory. What you say after that is turned into text here and only the text is sent, unless you use ElevenLabs (see above). Jarvis never saves sound.
 - Anybody in the room can talk to Jarvis: switch the mic off or close Jarvis if that matters. While the PC is locked the microphone is closed, and it opens again when you unlock it.
 - What you say and type goes to Anthropic, and so does whatever Jarvis needs for the answer: the text of files it reads, what it remembers about you, results of scripts, what is in the window of an app you let it use, what it reads on web pages or in a WhatsApp chat you ask about, and a picture of the screen, a picture through the camera or the copied text if you asked for that or agreed to it. The camera is on for about two seconds then, and the picture isn't kept. The sign-ins of its own browser stay on this PC, in `data\browser`.
 - Your conversations are kept only on this PC, in `data\conversations`. When you go on with an earlier one, or ask about it, it goes to Anthropic again. Files and pictures that you attach go there with your message.

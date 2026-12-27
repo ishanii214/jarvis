@@ -23,6 +23,7 @@ from jarvis.lines import NOT_HEARD, ONLY_ENGLISH, PC_STAYS_ON, YES_OR_NO, Line, 
 from jarvis.voice.ahead import Ahead
 from jarvis.voice.devices import FRAME_SECONDS, HEARD_RATE, NO_MICROPHONE, DeviceProblem
 from jarvis.voice.level import SILENCE, LevelMeter, Tones
+from jarvis.voice.name import NameLook
 from jarvis.voice.service import Heard
 from jarvis.voice.text import (
     NAMES,
@@ -53,10 +54,28 @@ if TYPE_CHECKING:
 OWN_NAME_ECHO = 1.0
 FRAMES_BETWEEN_HITS = 12
 # While Jarvis speaks, its voice covers part of the owner's, although most of it is taken out, and now and then a piece of
-# it looks like the name for a moment. The owner's call does so for longer. So then the last four scores are added up, and
-# together they have to be this many times the threshold.
+# it looks like the name for a moment. The owner's call does so for longer. So then the last four scores are added up. Where
+# they are this many times the threshold together, it was the name.
 SCORES_WHILE_SPEAKING = 4
-TIMES_WHILE_SPEAKING = 3.5
+TIMES_WHEN_SURE = 11
+# Where they only reach the threshold, it may have been, and Whisper listens to the last two seconds after so many frames
+# more. Later there is more of the name to hear, but the owner waits.
+LOOKS_AT_CALL = (3, 6)
+KEPT_FOR_LOOK = 25
+# Without Whisper, this has to do.
+TIMES_WITHOUT_LOOK = 3.5
+
+# The name alone counts as the first word after such a pause. Whisper listens to the beginning once the name has been
+# said, and once more later if it wasn't sure. A click is over sooner.
+PAUSE_BEFORE_NAME = 5
+KEPT_BEFORE_NAME = 4
+NAME_TAKES = 8
+NAME_TAKES_LONGER = 15
+LEAST_SPEECH_IN_NAME = 3
+SURELY_NAME = 0.03
+MAYBE_NAME = 0.001
+# If the answer takes longer, what was said is too long ago.
+LATEST_ANSWER = 40
 
 # The numbers below that aren't said to be something else count frames of 80 ms.
 SPEECH_SCORE = 0.5
@@ -252,10 +271,18 @@ class Voice:
         self._last_frame = 0.0
 
         # The wake word
-        self._recent: deque[np.ndarray] = deque(maxlen=KEPT_BEFORE_HIT + 1)
+        self._recent: deque[np.ndarray] = deque(maxlen=KEPT_BEFORE_NAME + LATEST_ANSWER)
         self._since_hit = FRAMES_BETWEEN_HITS
         self._scores: deque[float] = deque(maxlen=SCORES_WHILE_SPEAKING)
+        # How many frames ago the name may have been said over Jarvis's own voice
+        self._since_maybe = FRAMES_BETWEEN_HITS
         self._own_name_until = 0.0
+
+        # The name alone: which frames had speech since somebody has begun to speak, and how many before that had none
+        self._spoken: list[bool] = []
+        self._quiet_before = PAUSE_BEFORE_NAME
+        self._look: NameLook | None = None
+        self._has_looked = False
 
         # Windows. _next is the kind of the one that opens when it has been quiet for a moment.
         self._listening = ""
@@ -331,6 +358,8 @@ class Voice:
                 self._to_skip = 0
                 self._close_window(owner_spoke=False)
                 time.sleep(READ_SECONDS)
+        if self._look:
+            self._look.wait(2.0)
         self._close_mic()
 
     def _step(self) -> None:
@@ -495,6 +524,7 @@ class Voice:
             self._microphone.close()
         self._recent.clear()
         self._scores.clear()
+        self._forget_name()
         self._room.rest()
 
     def _brings_sound(self) -> bool:
@@ -553,6 +583,11 @@ class Voice:
             self._follow_wake_word()
         elif self._tail:
             self._listen_on(frame)
+        elif self._hears_name(frame, now):
+            self._since_hit = 0
+            self.on_called()
+            self._speaker.get_ready()
+            self._follow_name()
 
     def _show_room(self) -> None:
         is_heard = max(max(tones) for tones in self._sound.bands) >= LEAST_IN_ROOM
@@ -589,15 +624,87 @@ class Voice:
         score = max(self._models.wake.predict(frame).values())
         self._scores.append(score)
         self._since_hit += 1
-        threshold = self._threshold
+        self._since_maybe += 1
         if self._speaker.speaking:
-            score, threshold = sum(self._scores), threshold * TIMES_WHILE_SPEAKING
             current = self._speaker.current.lower()
             if any(name in current for name in NAMES):
                 self._own_name_until = now + OWN_NAME_ECHO
-        return score >= threshold and self._since_hit >= FRAMES_BETWEEN_HITS and now >= self._own_name_until
+        if self._since_hit < FRAMES_BETWEEN_HITS or now < self._own_name_until:
+            self._since_maybe = FRAMES_BETWEEN_HITS
+            return False
+        return self._hears_over_own_voice() if self._speaker.speaking else score >= self._threshold
+
+    def _hears_over_own_voice(self) -> bool:
+        total = sum(self._scores)
+        is_call = self._models.is_call
+        if not is_call or self._window or self._to_skip:
+            return total >= TIMES_WITHOUT_LOOK * self._threshold
+        if total >= self._threshold and self._since_maybe >= FRAMES_BETWEEN_HITS:
+            self._since_maybe = 0
+        if total >= TIMES_WHEN_SURE * self._threshold:
+            return True
+        return self._since_maybe in LOOKS_AT_CALL and is_call(np.concatenate(list(self._recent)[-KEPT_FOR_LOOK:]))
+
+    def _hears_name(self, frame: np.ndarray, now: float) -> bool:
+        """The name alone, as the first word that somebody says while Jarvis is silent."""
+        ask = self._models.begins_with_name
+        if not ask or self._speaker.speaking or now < self._own_name_until or self._since_hit < FRAMES_BETWEEN_HITS:
+            self._forget_name()
+            self._quiet_before = 0
+            return False
+        is_speech = self._is_speech(frame)
+        if not self._spoken:
+            if is_speech and self._quiet_before >= PAUSE_BEFORE_NAME:
+                self._spoken.append(True)
+            self._quiet_before = 0 if is_speech else self._quiet_before + 1
+            return False
+        self._spoken.append(is_speech)
+        self._quiet_before = 0 if is_speech else self._quiet_before + 1
+        if self._look:
+            return self._has_said_name(self._look)
+        if len(self._spoken) >= (NAME_TAKES_LONGER if self._has_looked else NAME_TAKES):
+            if sum(self._spoken) < LEAST_SPEECH_IN_NAME:
+                self._forget_name()
+            else:
+                self._look = NameLook(ask, np.concatenate(self._since_name()))
+        return False
+
+    def _has_said_name(self, look: NameLook) -> bool:
+        if look.answer is None:
+            if len(self._spoken) >= LATEST_ANSWER:
+                self._forget_name()
+            return False
+        if look.answer >= SURELY_NAME:
+            return True
+        self._look = None
+        if self._has_looked or look.answer < MAYBE_NAME:
+            self._forget_name()
+        self._has_looked = bool(self._spoken)
+        return False
+
+    def _since_name(self) -> list[np.ndarray]:
+        return list(self._recent)[-len(self._spoken) - KEPT_BEFORE_NAME :]
+
+    def _forget_name(self) -> None:
+        """The next word that can be the name comes after another pause."""
+        if self._spoken:
+            self._spoken.clear()
+            self._look, self._has_looked = None, False
+
+    def _follow_name(self) -> None:
+        """What came behind the name until Whisper has answered counts as speech after a hit."""
+        behind = self._spoken[NAME_TAKES:]
+        frames, speech, quiet = self._since_name(), sum(behind), min(self._quiet_before, len(behind))
+        self._forget_name()
+        if self._card:
+            self._follow_wake_word()
+            return
+        self._follow_ups = self._misses = 0
+        window = _Window("wake", needed=ENOUGH_SPEECH, has_name=True, frames=frames, speech=speech, quiet=quiet)
+        self._open_window(window)
 
     def _follow_wake_word(self) -> None:
+        self._forget_name()
         self._follow_ups = self._misses = 0
         was_speaking = self._speaker.speaking
         if self._card:
@@ -607,11 +714,16 @@ class Voice:
             self._next = ""
         elif was_speaking:
             self._speaker.hush()
+            # When it took a few frames until the call was certain, the owner has gone on meanwhile. What waits in the
+            # microphone is from the time of the look, when Jarvis was still speaking, so that doesn't count as a command.
+            late = max(0, self._since_maybe - 1) if self._since_maybe <= max(LOOKS_AT_CALL) else 0
+            begin = KEPT_OVER_OWN_VOICE + 1 + late
+            needed = ENOUGH_AFTER_OWN_VOICE - late + self._microphone.stored
             heard = list(self._recent)
-            before, kept = heard[: -KEPT_OVER_OWN_VOICE - 1], heard[-KEPT_OVER_OWN_VOICE - 1 :]
-            self._open_window(_Window("wake", needed=ENOUGH_AFTER_OWN_VOICE, cut_in=True, frames=kept, before=before))
+            before, kept = heard[-begin - KEPT_BEFORE_HIT + KEPT_OVER_OWN_VOICE : -begin], heard[-begin:]
+            self._open_window(_Window("wake", needed=needed, cut_in=True, frames=kept, before=before))
         else:
-            kept = list(self._recent)
+            kept = list(self._recent)[-KEPT_BEFORE_HIT - 1 :]
             self._open_window(_Window("wake", needed=ENOUGH_SPEECH, has_name=True, frames=kept))
 
     def _end_wake_word(self, window: _Window) -> None:

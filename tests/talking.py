@@ -67,6 +67,17 @@ class Whisper:
         text = self.words.popleft() if self.words else "what did Whisper hear"
         return iter([SimpleNamespace(text=f" {text}", avg_logprob=self.logprob, compression_ratio=1.1)]), None
 
+    @staticmethod
+    def is_call(_: Any, sound: np.ndarray) -> bool:
+        """Stands in for jarvis.voice.call: whether one of the frames is marked as the name."""
+        return any(is_marked(sound[at:]) for at in range(0, len(sound), 1280))
+
+
+def is_marked(frame: np.ndarray) -> bool:
+    # What takes Jarvis's own voice out of the sound also changes this mark a little.
+    first, second = frame[:2].tolist()
+    return first > 20_000 and second < -20_000
+
 
 class Detector:
     """Finds speech in every frame that isn't quiet."""
@@ -84,9 +95,7 @@ class WakeWord:
         self._has_heard = False
 
     def predict(self, frame: np.ndarray, *_: Any, **__: Any) -> dict[str, float]:
-        # What takes Jarvis's own voice out of the sound also changes this mark a little.
-        first, second = frame[:2].tolist()
-        had_heard, self._has_heard = self._has_heard, first > 20_000 and second < -20_000
+        had_heard, self._has_heard = self._has_heard, is_marked(frame)
         return {"hey_jarvis": 0.99 if self._has_heard else 0.2 if had_heard else 0.0}
 
     def reset(self) -> None: ...
@@ -122,6 +131,8 @@ class Talker(Jarvis):
         self.eleven, self.piper, self.whisper = eleven, Piper(), Whisper()
         patch.setattr("jarvis.voice.models.load_voice", lambda file: self.piper)
         patch.setattr("jarvis.voice.models.load_whisper", lambda folder: self.whisper)
+        patch.setattr("jarvis.voice.call.is_call", self.whisper.is_call)
+        patch.setattr("jarvis.voice.name.begins_with_name", lambda *_: 0.0)
         if light:
             patch.setattr("openwakeword.model.Model", lambda *_, **__: WakeWord())
             patch.setattr("openwakeword.vad.VAD", lambda *_, **__: Detector())

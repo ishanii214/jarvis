@@ -9,6 +9,7 @@ import os
 import sys
 import time
 from collections.abc import Callable
+from functools import partial
 from types import ModuleType
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -17,6 +18,7 @@ from jarvis import log
 if TYPE_CHECKING:
     from pathlib import Path
 
+    import numpy as np
     from faster_whisper import WhisperModel
     from openwakeword.model import Model
     from openwakeword.vad import VAD
@@ -56,6 +58,24 @@ class Models:
         self.loading = True
         self.failed: list[Part] = []
         self._folder = folder
+
+    @property
+    def is_call(self) -> Callable[[np.ndarray], bool] | None:
+        """Whether the owner has called Jarvis in this sound. None while Whisper isn't there."""
+        if not self.whisper:
+            return None
+        from jarvis.voice.call import is_call
+
+        return partial(is_call, self.whisper)
+
+    @property
+    def begins_with_name(self) -> Callable[[np.ndarray], float] | None:
+        """How probable it is that this sound begins with the name. None while Whisper isn't there."""
+        if not self.whisper:
+            return None
+        from jarvis.voice.name import begins_with_name
+
+        return partial(begins_with_name, self.whisper)
 
     def import_libraries(self) -> None:
         """Brings in all that load() needs, so that it can run while another thread imports something else.

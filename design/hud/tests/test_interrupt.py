@@ -157,6 +157,8 @@ def test_p06_called_while_it_talks(home: AtHome, monkeypatch: pytest.MonkeyPatch
     print(f"{own_voice}: found {len(found)} of 14 {found}, not {sorted(set(order) - set(found))}, without a call: {home.false}, times without sound: {home.card.lost}")
     assert least <= len(found) <= most and home.false == []
     if own_voice == "taken out":
+        # Whisper may be looking for a call just now, and the engine writes its line after that.
+        wait_until(lambda: home.j.log.count(" own-voice left=") >= 15, 10, "a line for every reply")
         lines = [(int(left), int(offset), is_found == "yes") for left, offset, is_found in re.findall(r" own-voice left=(\S+) offset=(\S+) found=(\w+)", home.j.log)]
         assert len(lines) == 15, lines
         # Every time the loudspeaker is opened, it is wrong about its times by something else, and the filter has to find just that. Everything else stays the same.
