@@ -11,7 +11,7 @@ import re
 import threading
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -23,7 +23,7 @@ from jarvis.brain.ready import Ready
 from jarvis.brain.sources import collect_sources
 from jarvis.brain.turn import Steps, Turn
 from jarvis.cancel import Cancelled, CancelToken
-from jarvis.language import language_now
+from jarvis.language import chosen_language, language_now, language_of
 from jarvis.lines import DONE, STEP_LIMIT, Line
 from jarvis.safety.urls import host_of
 from jarvis.settings import model_name
@@ -31,6 +31,7 @@ from jarvis.settings import model_name
 if TYPE_CHECKING:
     from datetime import datetime
 
+    from jarvis.attachments import Attachment
     from jarvis.brain.cost import Meter
     from jarvis.brain.mind import Item, Mind, Reply, Request
     from jarvis.brain.problems import Problem
@@ -52,6 +53,7 @@ LONGEST_PLAIN = 150_000
 
 # How a request that didn't end by itself is closed in the history: after a part of a reply, and without one.
 STOPPED = ("(The owner stopped me here.)", "The owner stopped me before I went any further.")
+GAVE_WAY = ("(The owner went on speaking, so I stopped here to hear the rest.)", "The owner went on speaking.")
 FAILED = ("(A technical problem cut this reply off.)", "A technical problem stopped me before I could answer.")
 CUT_OFF = ("(This reply was cut off before the end.)", "My reply was cut off before I could say anything.")
 TOO_MANY_PAUSES = (
@@ -69,10 +71,17 @@ LIMIT_REACHED = "Not run: this request reached its limit of {most} steps."
 FAULT = "Not run, because of a fault in Jarvis."
 
 # What the app tells Claude about its own work, above the owner's next words
+CHOSEN_LANGUAGE = "Language: {name}, which the owner has chosen for talking. They may use others too."
 SAID_ALREADY = "Said aloud already: {line}"
 DONE_ALONE = 'Done by the app itself since your last reply: the owner said "{text}", and it did {what}.'
 TRIED_ALONE = 'The app has already tried this request by itself with {what}. What came of it: "{result}"'
+TOLD_ALONE = 'The app has told the owner by itself since your last reply: "{line}"'
 ANSWERED_ALONE = 'Answered by the app itself since your last reply: the owner said "{text}", and it said "{line}"'
+GOES_ON = (
+    "The owner said this right after their last message, which they hadn't finished. Take both as one request and do all "
+    "of it, without doing again what is done already. If these words clearly have nothing to do with it, they weren't "
+    "meant for you: then answer only the last message."
+)
 MOST_NOTES = 8
 # Not the one in the middle of a web address
 QUESTION = re.compile(r"[?？](?=[\s\"'’”»)\]*_]|$)")
@@ -117,6 +126,28 @@ class _Talk:
     notes: list[str] = field(default_factory=list)
 
 
+@dataclass(frozen=True)
+class NewTalk:
+    """Ends the running conversation. past: what an earlier one said, True for the owner, and when, if the next one is to
+    go on with it. event: what the window then shows of it."""
+
+    past: tuple[tuple[bool, str], ...] = ()
+    when: str = ""
+    event: Event | None = None
+
+
+@dataclass(frozen=True)
+class Planned:
+    """For a job that the owner has planned earlier, so that it isn't they who ask at this moment. note: what Claude has
+    to know about it. is_heard: somebody is there to hear the reply. is_own: nothing by others was in the conversation
+    when it was planned. on_end: gets to know how it ended, and whether Claude hadn't answered at all."""
+
+    note: str
+    is_heard: bool
+    is_own: bool
+    on_end: Callable[[str, bool], None]
+
+
 @dataclass(eq=False)
 class _Request:
     """One request of the owner, from submit() to its end."""
@@ -124,6 +155,11 @@ class _Request:
     text: str
     spoken: bool
     english_only: bool
+    attached: Sequence[Attachment] = ()
+    planned: Planned | None = None
+    # The second part of a request, and whether this one has to make room for such a part
+    goes_on: bool = False
+    gives_way: bool = False
     token: CancelToken = field(default_factory=CancelToken)
     calls: int = 0
     pauses: int = 0
@@ -177,8 +213,13 @@ class Brain:
         self._toolbox: ToolBox | None = None
         self._client: Mind | None = None
         self._unfinished: list[_Request] = []
-        # None stands for a new conversation.
-        self._tasks: deque[_Request | None] = deque()
+        # The first parts of a request that Claude hasn't got, because the next one came so soon
+        self._first_parts: list[_Request] = []
+        self._tasks: deque[_Request | NewTalk] = deque()
+        # What the running conversation began with, or the next one will.
+        self._begins_with = NewTalk()
+        # What the app has said without being asked, for Claude to know when the owner comes back to it.
+        self._told_alone: deque[str] = deque(maxlen=MOST_NOTES)
         self._quitting = False
         self._talk: _Talk | None = None
         self._turn = Turn(emit, speech, now)
@@ -194,7 +235,7 @@ class Brain:
     def is_alone(self) -> bool:
         """Whether Claude has read nothing yet but what the owner and Jarvis itself have said."""
         talk = self._talk
-        return talk is None or talk.history.is_alone
+        return talk.history.is_alone if talk else not self._begins_with.past
 
     def start(self) -> None:
         for thread in self.threads:
@@ -215,13 +256,26 @@ class Brain:
             self._changed.notify_all()
         self._ready.set_client(client)
 
-    def submit(self, text: str, spoken: bool, english_only: bool = False) -> None:
-        """english_only: the words come from a recogniser that knows no other language."""
-        request = _Request(text, spoken, english_only)
+    def submit(
+        self,
+        text: str,
+        spoken: bool,
+        english_only: bool = False,
+        attached: Sequence[Attachment] = (),
+        planned: Planned | None = None,
+        goes_on: bool = False,
+    ) -> None:
+        """english_only: the words come from a recogniser that knows no other language. goes_on: they are the rest of
+        the request that has just given way."""
+        request = _Request(text, spoken, english_only, attached, planned, goes_on)
         with self._changed:
             self._unfinished.append(request)
             self._tasks.append(request)
             self._changed.notify_all()
+
+    def tell(self, line: str) -> None:
+        """What the app has said by itself. Claude hears of it with the owner's next words."""
+        self._told_alone.append(TOLD_ALONE.format(line=line))
 
     def cancel(self) -> None:
         """Stops the running request and those that wait."""
@@ -230,9 +284,19 @@ class Brain:
         with self._changed:
             self._changed.notify_all()
 
-    def new_conversation(self) -> None:
+    def give_way(self) -> bool:
+        """The owner has gone on speaking, so the running request stops without a word. False: none is running that they
+        have asked for."""
+        waiting = [request for request in list(self._unfinished) if not request.token.is_set]
+        running = [request for request in waiting if not request.planned]
+        for request in running:
+            request.gives_way = True
+        self.cancel()
+        return bool(running)
+
+    def new_conversation(self, begins_with: NewTalk = NewTalk()) -> None:
         with self._changed:
-            self._tasks.append(None)
+            self._tasks.append(begins_with)
         self.cancel()
 
     def stop(self) -> None:
@@ -251,8 +315,8 @@ class Brain:
         while self._wait_for_task():
             task = self._tasks.popleft()
             try:
-                if task is None:
-                    self._start_over()
+                if isinstance(task, NewTalk):
+                    self._start_over(task)
                 else:
                     self._handle(task)
             except Exception:
@@ -264,47 +328,65 @@ class Brain:
             while not self._quitting:
                 if self._tasks:
                     first = self._tasks[0]
-                    if first is None or first.token.is_set or (self._toolbox and self._client):
+                    if isinstance(first, NewTalk) or first.token.is_set or (self._toolbox and self._client):
                         return True
                 self._changed.wait()
         return False
 
-    def _start_over(self) -> None:
-        self._talk = None
+    def _start_over(self, begins_with: NewTalk) -> None:
+        self._forget_talk(begins_with)
         self._emit({"type": "cleared"})
-        self._emit({"type": "hint", "text": NEW_CONVERSATION_HINT})
+        self._emit(begins_with.event or {"type": "hint", "text": NEW_CONVERSATION_HINT})
         # It may begin differently, because it knows what has been remembered since the last one began.
         self.expect()
+
+    def _forget_talk(self, begins_with: NewTalk = NewTalk()) -> None:
+        self._talk, self._begins_with = None, begins_with
 
     def _handle(self, request: _Request) -> None:
         started = time.monotonic()
         ended: Ended = "problem"
         self.has_asked = False
         try:
+            self._speech.is_silent = bool(request.planned and not request.planned.is_heard)
             self._turn.start_request()
             ended = self._answer(request)
         finally:
-            while self._tasks and self._tasks[0] is None:
+            self._speech.is_silent = False
+            while self._tasks and isinstance(self._tasks[0], NewTalk):
                 # Whatever is asked from now on already belongs to the new conversation.
-                self._tasks.popleft()
-                self._start_over()
+                self._start_over(self._tasks.popleft())
             self._unfinished.remove(request)
             seconds = time.monotonic() - started
             log.event("request", spoken=request.spoken, ended=ended, calls=request.calls, seconds=seconds)
+            if request.planned:
+                request.planned.on_end(ended, not request.replies)
             self._on_finished(request.spoken, ended)
 
     def _answer(self, request: _Request) -> Ended:
         if request.token.is_set:
             # It was still waiting, so the history knows nothing of it.
-            self._emit({"type": "hint", "text": STOPPED_HINT})
+            if request.gives_way:
+                self._first_parts.append(request)
+            else:
+                self._emit({"type": "hint", "text": STOPPED_HINT})
             return "stopped"
         try:
             talk = self._prepare_talk()
+            text, attached = self._whole(talk, request)
             ended = self._do_at_once(talk, request)
             if ended:
                 return ended
-            notes, talk.notes = talk.notes[-MOST_NOTES:], []
-            talk.history.start_request(request.text, request.spoken, self._now(), request.english_only, notes)
+            files = [block for file in attached for block in file.blocks(request.token)]
+            notes, talk.notes = [*self._told_alone, *talk.notes][-MOST_NOTES:], []
+            self._told_alone.clear()
+            if request.planned:
+                notes.append(request.planned.note)
+                if not request.planned.is_own:
+                    talk.history.is_mixed = True
+            if chosen := chosen_language(self._language):
+                notes = [CHOSEN_LANGUAGE.format(name=chosen), *notes]
+            talk.history.start_request(text, request.spoken, self._now(), request.english_only, notes, files)
             while True:
                 reply = self._call(talk, request)
                 ended = self._handle_reply(talk, request, reply)
@@ -318,24 +400,40 @@ class Brain:
             log.error("brain")
             return self._close(request, FAILED, problem("internal"))
 
+    def _whole(self, talk: _Talk, request: _Request) -> tuple[str, list[Attachment]]:
+        """The text and the files. If it is the second part of a request, Claude gets to know that, or gets both in
+        one."""
+        first, self._first_parts = self._first_parts, []
+        if not request.goes_on:
+            return request.text, [*request.attached]
+        if not first:
+            talk.notes.append(GOES_ON)
+        parts = [*first, request]
+        return " ".join(part.text for part in parts), [file for part in parts for file in part.attached]
+
     def _do_at_once(self, talk: _Talk, request: _Request) -> Ended | None:
         """Says a few words before Claude has begun, and carries out small commands. None: the rest is for Claude."""
-        if not self._at_once:
+        if not self._at_once or request.attached:
             return None
-        command = self._at_once.command(request.text)
+        # Of a request in two parts, this would do only the second.
+        command = None if request.goes_on else self._at_once.command(request.text)
         # A recogniser that knows only English makes English words of Hindi ones, and those may ask for anything.
         is_clear = command or not request.english_only
         words = self._at_once.words(request.text, command) if request.spoken and is_clear else None
         language = language_now(self._language)
+        if language not in ("en", "hi"):
+            # These commands and words are only known in English and Hindi, so the owner has just used one of the two.
+            language = "hi" if language_of(request.text) == "hi" else "en"
         if words:
-            self._speech.say_line(words)
+            self._speech.say_line(words, language)
         if not command or (command.tool and not self._carry_out(talk, request, command)):
             if words:
                 talk.notes.append(SAID_ALREADY.format(line=words.said_in(language)))
             return None
         if request.token.is_set:
             self._turn.close()
-            self._emit({"type": "hint", "text": STOPPED_HINT})
+            if not request.gives_way:
+                self._emit({"type": "hint", "text": STOPPED_HINT})
             self._on_stopped()
             return "stopped"
         if not command.tool:
@@ -366,7 +464,7 @@ class Brain:
         """The running conversation, or a new one. System prompt, tools and effort stay as they are then."""
         self.model = self._choice.model
         if self._talk and self.plain and self._talk.size > LONGEST_PLAIN:
-            self._talk = None
+            self._forget_talk()
             self._emit({"type": "hint", "text": VERY_LONG_HINT})
         if not self._talk:
             self._talk = _Talk(self._new_history(self._toolbox))
@@ -374,13 +472,15 @@ class Brain:
         return self._talk
 
     def _new_history(self, toolbox: ToolBox) -> Conversation:
-        return Conversation(
+        history = Conversation(
             model=self._choice.model,
             effort=self._settings.effort,
             system=self._make_system(),
             tools=toolbox.schemas(),
             plain=self.plain,
         )
+        history.recall(self._begins_with.past, self._begins_with.when)
+        return history
 
     def _beginning(self) -> Request | None:
         """What the next request will begin with. Comes from the thread `ready`. None: there are no tools yet."""
@@ -577,9 +677,12 @@ class Brain:
         self._turn.add_own(line, language)
 
     def _close_stopped(self, talk: _Talk, request: _Request) -> Ended:
-        talk.history.close_request(_closing_text(STOPPED, request), request.actions)
+        why = GAVE_WAY if request.gives_way else STOPPED
+        talk.history.close_request(_closing_text(why, request), request.actions)
         self._steps.end_all("stopped")
-        if self._turn.is_open:
+        if request.gives_way:
+            self._turn.close()
+        elif self._turn.is_open:
             self._turn.close("Stopped")
         else:
             self._turn.close()
@@ -615,7 +718,7 @@ class Brain:
             request_id=getattr(error, "request_id", None),
         )
         if found.new_conversation:
-            self._talk = None
+            self._forget_talk()
         self._emit(
             {
                 "type": "problem",

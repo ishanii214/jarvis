@@ -68,14 +68,14 @@ class Turn:
         self._speech.note(text)
 
     def add_own(self, line: Line, language: Language, is_said: bool = True) -> None:
-        """Shows and says something that comes from Jarvis itself, just like a reply. Of Hindi that Claude writes, the
-        built-in voice says nothing, but of this it knows the English."""
+        """Shows and says something that comes from Jarvis itself, just like a reply. Of what Claude writes in
+        another language than English, the built-in voice says nothing, but of this it knows the English."""
         self.start_stretch()
         if not is_said:
             self._show(line.said_in(language))
-        elif language == "hi":
-            self._show(line.hi)
-            self._speech.say_line(line)
+        elif language != "en":
+            self._show(line.said_in(language))
+            self._speech.say_line(line, language)
         else:
             self.add(line.en)
             self._speech.end()

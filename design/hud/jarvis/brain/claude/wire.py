@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 from jarvis.brain.claude.prices import known
+from jarvis.brain.mind import STAYS
 
 if TYPE_CHECKING:
     from jarvis.brain.mind import Request
@@ -35,7 +36,7 @@ def to_wire(request: Request) -> dict[str, Any]:
         "max_tokens": request.most_tokens,
         "output_config": output,
         "system": [system],
-        "messages": request.messages,
+        "messages": [_marked(message) for message in request.messages],
     }
     if request.keep:
         cache = {"type": "ephemeral"} | ({} if request.keep <= SHORT_KEEP else {"ttl": "1h"})
@@ -58,6 +59,20 @@ def to_wire_ahead(request: Request) -> dict[str, Any]:
     # Or it would keep the message, too.
     wire.pop("cache_control", None)
     return wire
+
+
+def _marked(message: dict[str, Any]) -> dict[str, Any]:
+    """What comes again in other requests is marked in Claude's way, so that it keeps it for a few minutes."""
+    blocks = message["content"]
+    if isinstance(blocks, str) or not any(STAYS in block for block in blocks):
+        return message
+    kept = {"cache_control": {"type": "ephemeral"}}
+    return message | {
+        "content": [
+            {key: value for key, value in block.items() if key != STAYS} | (kept if block.get(STAYS) else {})
+            for block in blocks
+        ]
+    }
 
 
 def _extras(request: Request) -> dict[str, Any]:

@@ -30,6 +30,8 @@ class BlockEnd:
 
 
 Item = TextDelta | BlockStart | BlockEnd
+# Stands on a block of a message when everything up to it comes again in other requests, word for word.
+STAYS = "stays"
 
 
 @dataclass(frozen=True)

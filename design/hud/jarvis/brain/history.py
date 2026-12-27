@@ -27,6 +27,15 @@ KEEP_MINUTES = 60
 # What another model may not get back when it has taken over a reply half-way.
 BOUND_TO_A_MODEL = {"thinking", "redacted_thinking", "connector_text", "tool_use"}
 
+LONGEST_PAST = 60_000
+PAST_NOTE = (
+    "<context>\n"
+    "The owner has opened an earlier conversation again, from {when}, and goes on with it. Only what was said is left "
+    "of it, not the results of tools. Files, apps and everything else may have changed since.\n"
+    "</context>"
+)
+NOT_ANSWERED = "(This was left without an answer.)"
+
 REMOVED = (
     "(Note from the app, not from the owner. An automated safety check stopped the reply to the owner's last message, "
     "and that message has been removed. This was not a tool or connection error. Assume the stop was right. Don't guess "
@@ -53,11 +62,14 @@ class Conversation:
         self._tools = tools
         self._plain = plain
         self._request_start = 0
+        # Others may have had a say in it, even if no block shows that.
+        self.is_mixed = False
 
     @property
     def is_alone(self) -> bool:
         """Whether nothing by others is in it yet: no page, no file, no picture, nothing out of another program."""
-        return not any(_is_by_others(block) for message in self.messages for block in message["content"])
+        blocks = (block for message in self.messages for block in message["content"])
+        return not self.is_mixed and not any(map(_is_by_others, blocks))
 
     def use(self, model: str) -> None:
         """Goes on with another model. Everything else in front of the next message stays as it is, to the letter."""
@@ -65,12 +77,48 @@ class Conversation:
             self._model = model
             self.container = None
 
+    def recall(self, turns: Sequence[tuple[bool, str]], when: str) -> None:
+        """Puts an earlier conversation in front of everything: who spoke, True for the owner, and what they said. Of a
+        very long one only the end. What Jarvis said there may come from others, so the owner isn't alone any more."""
+        kept, size = [], 0
+        for is_owner, text in reversed(turns):
+            size += len(text)
+            if kept and size > LONGEST_PAST:
+                break
+            kept.append((is_owner, text[-LONGEST_PAST:]))
+        kept.reverse()
+        while kept and not kept[0][0]:
+            del kept[0]
+        if not kept:
+            return
+        self.is_mixed = True
+        before = False
+        for is_owner, text in kept:
+            if is_owner:
+                if before:
+                    self._add("assistant", [_text(NOT_ANSWERED)])
+                note = [] if self.messages else [_text(PAST_NOTE.format(when=when))]
+                self._add("user", [*note, _text(text)])
+            elif before:
+                self._add("assistant", [_text(text)])
+            else:
+                self.messages[-1]["content"].append(_text(f"\n\n{text}"))
+            before = is_owner
+        if before:
+            self._add("assistant", [_text(NOT_ANSWERED)])
+
     def start_request(
-        self, text: str, spoken: bool, now: datetime, english_only: bool = False, notes: Sequence[str] = ()
+        self,
+        text: str,
+        spoken: bool,
+        now: datetime,
+        english_only: bool = False,
+        notes: Sequence[str] = (),
+        attached: Sequence[Block] = (),
     ) -> None:
-        """notes: what the app has said and done by itself."""
+        """notes: what the app has said and done by itself. attached: the files that the owner has sent along."""
         self._request_start = len(self.messages)
-        self._add("user", [_text(context_block(spoken, now, english_only, notes)), _text(text)])
+        self._add("user", [_text(context_block(spoken, now, english_only, notes)), *attached, _text(text)])
 
     def add_reply(self, reply: Reply) -> None:
         """Stores a reply. Blank text is left out, because Claude refuses to take it back."""
@@ -126,6 +174,7 @@ class Conversation:
         )
         plain.messages = list(self.messages)
         plain._request_start = self._request_start
+        plain.is_mixed = self.is_mixed
         return plain
 
     def _add(self, role: str, content: list[Block]) -> None:
@@ -152,6 +201,11 @@ class Conversation:
 
 
 def _is_by_others(block: Block) -> bool:
+    # The first three come with a file that the owner has attached.
+    if block["type"] in ("image", "document"):
+        return True
+    if block["type"] == "text":
+        return MARK in block["text"]
     if block["type"] != "tool_result":
         # Of the tools that run at Anthropic, all bring something from the web.
         return block["type"].endswith("_tool_result")
