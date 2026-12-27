@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from ctypes import wintypes
 from pathlib import Path
@@ -100,6 +100,8 @@ def run_child(
     token: CancelToken,
     leaves_nothing: bool = False,
     memory: int = MOST_MEMORY,
+    hear: Callable[[str], None] | None = None,
+    gives_way: bool = False,
 ) -> ChildResult:
     """Runs a program without a window and without input, and returns what it wrote.
 
@@ -109,13 +111,15 @@ def run_child(
 
     memory is what the program and all that it has started get together. Without it, a script with a list that never
     ends would take the whole PC down. With it, the script gets an error.
+
+    hear is told what the program writes, as soon as it does. gives_way: everything else on the PC goes first.
     """
     token.check()
     started = time.monotonic()
-    job = _Job(memory)
+    job = Job(memory)
     try:
-        process = _start(args, folder, environment, job)
-        readers = [_Reader(process.stdout), _Reader(process.stderr)]
+        process = _start(args, folder, environment, job, gives_way=gives_way)
+        readers = [_Reader(process.stdout, hear), _Reader(process.stderr)]
         unregister = token.on_cancel(job.terminate)
         try:
             process.wait(timeout=seconds)
@@ -142,7 +146,7 @@ class Companion:
     """A child that stays. It gets lines and answers with lines until it is ended, and then all it has started ends."""
 
     def __init__(self, args: list[str], folder: Path, environment: dict[str, str]) -> None:
-        self._job = _Job(MOST_MEMORY)
+        self._job = Job(MOST_MEMORY)
         try:
             self._process = _start(args, folder, environment, self._job, stdin=subprocess.PIPE)
         except BaseException:
@@ -193,8 +197,14 @@ class Companion:
 
 
 def _start(
-    args: list[str], folder: Path, environment: dict[str, str], job: _Job, stdin: int = subprocess.DEVNULL
+    args: list[str],
+    folder: Path,
+    environment: dict[str, str],
+    job: Job,
+    stdin: int = subprocess.DEVNULL,
+    gives_way: bool = False,
 ) -> subprocess.Popen[bytes]:
+    priority = subprocess.BELOW_NORMAL_PRIORITY_CLASS if gives_way else 0
     try:
         process = subprocess.Popen(
             args,
@@ -203,7 +213,7 @@ def _start(
             stdin=stdin,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
-            creationflags=subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED,
+            creationflags=subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED | priority,
         )
     except OSError as error:
         raise PcProblem(f"Windows couldn't start {Path(args[0]).name}.") from error
@@ -219,8 +229,9 @@ def _start(
 class _Reader:
     """Reads one stream to its end in a thread. Of a long output it keeps the beginning and the end."""
 
-    def __init__(self, stream: IO[bytes]) -> None:
+    def __init__(self, stream: IO[bytes], hear: Callable[[str], None] | None = None) -> None:
         self._stream = stream
+        self._hear = hear
         self._lock = threading.Lock()
         self._first = self._last = ""
         self._length = 0
@@ -240,7 +251,10 @@ class _Reader:
         decoder = io.IncrementalNewlineDecoder(codecs.getincrementaldecoder("utf-8")("replace"), translate=True)
         with self._stream:
             while data := self._stream.read1(READ_SIZE):  # type: ignore[attr-defined]
-                self._keep(decoder.decode(data))
+                text = decoder.decode(data)
+                self._keep(text)
+                if self._hear:
+                    self._hear(text)
         self._keep(decoder.decode(b"", final=True))
 
     def _keep(self, text: str) -> None:
@@ -287,7 +301,7 @@ def _kernel() -> ctypes.WinDLL:
     return kernel
 
 
-class _Job:
+class Job:
     """A Windows job object. Everything in it ends together, also when Jarvis itself ends."""
 
     def __init__(self, memory: int) -> None:

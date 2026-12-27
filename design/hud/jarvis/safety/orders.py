@@ -6,12 +6,13 @@ Only what they have said or typed themselves counts. What a page, a file, a mess
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from functools import cache
 from itertools import pairwise
 
-from jarvis.language import words_of
+from jarvis.language import DEVANAGARI, words_of
 from jarvis.voice.text import NOT_WORDS, usual_words, yes_or_no
 
 # A longer one is a request of its own, also after a question.
@@ -22,10 +23,11 @@ LONGEST_ANSWER = 8
 class Kind:
     """words: with one of these the owner asks for it. alone: it is enough that nothing by others is in the
     conversation, because then nobody else can have given Claude the idea. Where it isn't enough, a question such as
-    "How do I delete a page?" is no order either."""
+    "How do I delete a page?" is no order either. by_asking: False says the same of one where it is enough."""
 
     words: str
     alone: bool = True
+    by_asking: bool = True
 
 
 KINDS = {
@@ -91,6 +93,15 @@ KINDS = {
         "screen, look, see, display, monitor, this error, what is this, what's this, "
         "dekho, dekh, dekh ke, dekhna, yeh kya, ye kya, स्क्रीन, देखो, देख, देखकर, देखना, यह क्या, ये क्या"
     ),
+    # Looking and seeing aren't enough: in "look at this page" nobody means the camera.
+    "camera": Kind(
+        "camera, webcam, web cam, selfie, photo of me, picture of me, look at me, see me, holding, hold up, my hand, "
+        "my face, my hair, wearing, how do i look, do i look, in front of you, in front of the pc, in front of the laptop, "
+        "kaimra, haath mein, haath me, hath me, mujhe dekho, mujhe dekh, pehna, pehni, pehne, kaisa lag raha, "
+        "kaisi lag rahi, kaisa dikh raha, kaisi dikh rahi, "
+        "कैमरा, कैमरे, वेबकैम, सेल्फ़ी, सेल्फी, हाथ में, मुझे देखो, मुझे देख, पहना, पहनी, पहने, कैसा लग रहा, कैसी लग रही, "
+        "कैसा दिख रहा, कैसी दिख रही"
+    ),
     "clipboard": Kind("clipboard, copied, copy, paste, kopi, क्लिपबोर्ड, कॉपी, पेस्ट"),
     "draft": Kind(
         "mail, email, e mail, gmail, message, whatsapp, whats app, draft, write, reply, compose, answer, text, send, "
@@ -101,6 +112,13 @@ KINDS = {
         "save, edit, change, update, add, create, make, write, put, set, schedule, fill, enter, note, rename, mark, tick, "
         "likho, likh do, banao, bana do, badlo, badal do, jodo, jod do, dalo, daal do, dal do, bharo, bhar do, lagao, laga do, "
         "लिखो, लिख दो, बनाओ, बना दो, बदलो, बदल दो, जोड़ो, जोड़ दो, डालो, डाल दो, भरो, भर दो, लगाओ, लगा दो, सेव",
+        alone=False,
+    ),
+    # Handing a file over to a site
+    "attach": Kind(
+        "attach, upload, submit, send, add, put, give, share, hand, post, apply, "
+        "lagao, laga do, dalo, daalo, dal do, daal do, bhejo, bhej, bhej do, bhejna, jama karo, jama kar do, chadha do, "
+        "अटैच, अपलोड, सबमिट, लगाओ, लगा दो, डालो, डाल दो, भेजो, भेज, भेज दो, भेजना, जमा, चढ़ा दो",
         alone=False,
     ),
     "press": Kind(
@@ -115,6 +133,19 @@ KINDS = {
         "yaad, mera, meri, mere, main, mai, mujhe, hum, hamara, hamari, hamesha, ab se, "
         "याद, मेरा, मेरी, मेरे, मैं, मुझे, हम, हमारा, हमारी, हमेशा, अब से"
     ),
+    "plan": Kind(
+        # Without today, day and week: they are in every other question, too.
+        "plan, schedule, automatically, by yourself, by itself, later, every, each, daily, weekly, monthly, yearly, "
+        "weekdays, weekends, mornings, evenings, tomorrow, tonight, o'clock, pm, noon, midnight, in the morning, "
+        "this afternoon, this evening, in the evening, at night, minute, minutes, hour, hours, "
+        "monday, tuesday, wednesday, thursday, friday, saturday, sunday, mondays, tuesdays, wednesdays, thursdays, fridays, "
+        "saturdays, sundays, "
+        "roz, rozana, har, kal, subah, dopahar, shaam, sham, raat, baje, minat, ghante, ghanta, baad, apne aap, khud, "
+        "somvar, mangalvar, budhvar, guruvar, shukravar, shanivar, ravivar, "
+        "रोज़, रोज, रोज़ाना, रोजाना, हर, कल, सुबह, दोपहर, शाम, रात, बजे, मिनट, घंटे, घंटा, बाद, अपने आप, ख़ुद, खुद, प्लान, शेड्यूल, "
+        "सोमवार, मंगलवार, बुधवार, गुरुवार, शुक्रवार, शनिवार, रविवार",
+        by_asking=False,
+    ),
     # Nobody says these in a few words that could be listed.
     "address": Kind(""),
     "skill": Kind(""),
@@ -122,8 +153,11 @@ KINDS = {
     # For a message whose words and whose recipient the owner has said, too
     "send": Kind(
         "send, text, message, msg, tell, reply, write, let, ask, inform, forward, share, post, mail, email, whatsapp, ping, "
-        "bhejo, bhej, bhej do, bhejna, bolo, bol do, batao, bata do, likho, likh do, kaho, keh do, puch, pucho, puch lo, "
-        "भेजो, भेज, भेज दो, भेजना, मैसेज, बोलो, बोल दो, बताओ, बता दो, लिखो, लिख दो, कहो, कह दो, पूछो, पूछ लो, मेल, ईमेल",
+        "say, wish, respond, answer, convey, remind, notify, invite, dm, "
+        "bhejo, bhej, bhej do, bhejna, bolo, bol, bolna, batao, bata, batana, bta, btao, likho, likh, likhna, kaho, keh, kehna, "
+        "puch, pucho, puchna, poocho, jawab, sandesh, "
+        "भेजो, भेज, भेजना, मैसेज, संदेश, टेक्स्ट, बोलो, बोल, बोलना, बताओ, बता, बताना, लिखो, लिख, लिखना, कहो, कह, कहना, पूछो, पूछ, "
+        "पूछना, जवाब, रिप्लाई, फॉरवर्ड, शेयर, व्हाट्सएप, व्हाट्सऐप, मेल, ईमेल",
         alone=False,
     ),
 }
@@ -148,14 +182,24 @@ NEGATIONS = (
 )
 # At its beginning, or anywhere in it
 QUESTION_STARTS = {
-    "what", "which", "when", "where", "who", "whose", "is", "are", "was", "were", "did", "does", "has", "have", "had", "kya", "kab",
-    "kahan", "kaun", "kaunsa", "kitne", "kitna", "क्या", "कब", "कहाँ", "कौन", "कौनसा", "कितने", "कितना",
+    "what", "which", "when", "where", "who", "whose", "is", "are", "was", "were", "did", "does", "has", "have", "had", "should", "shall",
+    "kya", "kab", "kahan", "kaun", "kaunsa", "kitne", "kitna", "क्या", "कब", "कहां", "कौन", "कौनसा", "कितने", "कितना",
 }  # fmt: skip
-QUESTION_WORDS = {"how", "why", "kaise", "kyun", "kyon", "kyu", "कैसे", "क्यों", "क्यूँ"}
+QUESTION_WORDS = {"how", "why", "kaise", "kyun", "kyon", "kyu", "कैसे", "क्यों", "क्यूं"}
 # At the end they only ask for agreement, as in "khol do na".
 TAGS = {"na", "ना", "न"}
 # Any sign but those that stand between words, such as a smiley. It says something.
 SPEAKING_SIGNS = re.compile(r"[^\w\s.,!?'\"’‘“”…:;()\-–—।/&%₹$€£+*#@\u0900-\u097f\u200c\u200d]")
+# Stands in a request where a text was taken out of it.
+GAP = "ǂ"
+LETTER = rf"(?:\w|{DEVANAGARI.pattern})"
+# Right in front of a text, or behind it, they show that more belongs to it: "I'll come" isn't all of "tell her maybe I'll
+# come", nor of "tell her I'll come if I can".
+UNSURE = {"maybe", "perhaps", "probably", "possibly", "hopefully", "might", "shayad", "शायद"}
+GOES_ON = UNSURE | {
+    "if", "unless", "but", "only", "except", "until", "till", "when", "because", "or", "agar", "lekin", "magar", "jab", "kyunki",
+    "warna", "varna", "ya", "अगर", "लेकिन", "मगर", "जब", "क्योंकि", "वरना", "या",
+}  # fmt: skip
 # They are in many names and requests and say nothing about which one is meant.
 SAYS_LITTLE = {
     "the", "a", "an", "of", "for", "in", "on", "to", "and", "my", "is", "it", "this", "that", "with", "new", "file", "folder",
@@ -167,25 +211,42 @@ SAYS_LITTLE = {
 def is_ordered(kind: str, said: Sequence[str], is_alone: bool = False) -> bool:
     """said: the owner's request, and in front of it those whose questions it answers. An empty one stands for a request
     that is so long that it may be by somebody else. is_alone: nothing by others is in the conversation."""
-    requests = _that_count(said)
+    requests = that_count(said)
     if is_alone and requests and KINDS[kind].alone:
         return True
-    clauses = [clause for request in requests for clause in _clauses_of(request)]
-    if not KINDS[kind].alone:
-        clauses = [clause for clause in clauses if not _is_question(clause)]
-    return any(f" {phrase} " in f" {' '.join(clause)} " for clause in clauses for phrase in _phrases_of(kind))
+    return _has_order(kind, requests)
+
+
+def is_dictated(texts: Sequence[str], names: Sequence[str], said: Sequence[str]) -> bool:
+    """Whether the owner has ordered just these texts to be sent, word for word. names: whom they go to, and the files
+    that go along.
+
+    What a text says is no part of the order: "Tell mum I'm not coming" is one, "Don't tell mum I'm coming" is none, and
+    "Tell mum that Asha is late" names nobody but mum.
+    """
+    requests = that_count([_with_gaps(request, texts) for request in said])
+    theirs = [
+        {word for clause in _clauses_of(request, with_questions=False) for word in _all_words(clause)}
+        for request in requests
+    ]
+    return (
+        all(is_in_their_words(text, said) for text in texts)
+        and all((wanted := _telling_words(name)) and any(wanted <= words for words in theirs) for name in names)
+        and all(map(_is_whole, requests))
+        and _has_order("send", requests)
+    )
 
 
 def is_named(thing: str, said: Sequence[str]) -> bool:
     """Whether every word that tells something in the name of this thing is in one request of the owner's."""
     wanted = _telling_words(thing)
-    return bool(wanted) and any(wanted <= _telling_words(request) for request in _that_count(said))
+    return bool(wanted) and any(wanted <= _telling_words(request) for request in that_count(said))
 
 
 def is_mentioned(names: Iterable[str], said: Sequence[str]) -> bool:
     """Whether the owner has called an app or a site by one of these names, which can be written in one word or in two."""
     theirs: set[str] = set()
-    for request in _that_count(said):
+    for request in that_count(said):
         words = [IN_HINDI.get(word, word) for word in _words(request)]
         theirs |= {*words, *map("".join, pairwise(words))}
     return any("".join(telling) in theirs for name in names if (telling := _in_order(name)))
@@ -193,16 +254,12 @@ def is_mentioned(names: Iterable[str], said: Sequence[str]) -> bool:
 
 def is_in_their_words(text: str, said: Sequence[str]) -> bool:
     """Whether the owner has said this text word for word, or typed it. A smiley that they didn't is one word too many."""
-    words = " ".join(_words(text))
-    return bool(words) and any(
-        f" {words} " in f" {' '.join(_words(request))} " and not SPEAKING_SIGNS.search(text.translate(_without(request)))
-        for request in _that_count(said)
-    )
+    return any(_holds(request, text) for request in that_count(said))
 
 
 def has_only_their_words(texts: Iterable[str], said: Sequence[str]) -> bool:
     """Whether there is nothing in these texts that the owner hasn't said, in whatever order."""
-    theirs = {word for request in _that_count(said) for word in _words(request)}
+    theirs = {word for request in that_count(said) for word in _words(request)}
     return bool(theirs) and all(word in theirs or word in SAYS_LITTLE for text in texts for word in _words(text))
 
 
@@ -210,8 +267,9 @@ def _without(request: str) -> dict[int, None]:
     return dict.fromkeys(map(ord, request))
 
 
-def _that_count(said: Sequence[str]) -> list[str]:
-    """The last request, and the ones before it as long as the later one is a short answer and no "no"."""
+def that_count(said: Sequence[str]) -> list[str]:
+    """The last request, and the ones before it as long as the later one is a short answer and no "no". The last one
+    comes first."""
     counting: list[str] = []
     for request in reversed(said):
         if not request or (counting and yes_or_no(counting[-1]) == "no"):
@@ -222,10 +280,49 @@ def _that_count(said: Sequence[str]) -> list[str]:
     return counting
 
 
-def _clauses_of(request: str) -> list[list[str]]:
-    """The words of each part that doesn't say what is not to be done."""
-    clauses = [words for clause in BETWEEN_CLAUSES.split(request) if (words := _words(clause))]
-    return [words for words in clauses if NEGATIONS.isdisjoint(words) and TAGS.isdisjoint(words[:-1])]
+def _has_order(kind: str, requests: Sequence[str]) -> bool:
+    with_questions = KINDS[kind].alone and KINDS[kind].by_asking
+    clauses = [clause for request in requests for clause in _clauses_of(request, with_questions)]
+    return any(f" {phrase} " in f" {' '.join(_words(clause))} " for clause in clauses for phrase in _phrases_of(kind))
+
+
+def _holds(request: str, text: str) -> bool:
+    if SPEAKING_SIGNS.search(text.translate(_without(request))):
+        return False
+    if words := _all_words(text):
+        return f" {' '.join(words)} " in f" {' '.join(_all_words(request))} "
+    # Such as a smiley alone
+    return bool(text.strip()) and text.strip() in request
+
+
+def _with_gaps(request: str, texts: Sequence[str]) -> str:
+    """The request without these texts, as far as they stand in it letter by letter."""
+    request = _evened(request)
+    for text in texts:
+        words = [re.escape(bare) for word in words_of(_evened(text)) if (bare := word.strip("'"))]
+        if words:
+            there = rf"(?<!{LETTER}){rf'(?:(?!{LETTER}).)+'.join(words)}(?!{LETTER})"
+            request = re.sub(there, f" {GAP} ", request, count=1, flags=re.IGNORECASE | re.DOTALL)
+    return request
+
+
+def _is_whole(request: str) -> bool:
+    """Whether nothing that stands beside a gap belongs to the text that was there."""
+    words = ["", *_words(request), ""]
+    beside = zip(words, words[1:], words[2:], strict=False)
+    return not any(word == GAP and (before in UNSURE or behind in GOES_ON) for before, word, behind in beside)
+
+
+def _clauses_of(request: str, with_questions: bool) -> list[str]:
+    """The parts that don't say what is not to be done."""
+    clauses = [(clause, words) for clause in BETWEEN_CLAUSES.split(request) if (words := _words(clause))]
+    return [
+        clause
+        for clause, words in clauses
+        if NEGATIONS.isdisjoint(words)
+        and TAGS.isdisjoint(words[:-1])
+        and (with_questions or not _is_question(words))
+    ]
 
 
 def _is_question(clause: list[str]) -> bool:
@@ -234,6 +331,17 @@ def _is_question(clause: list[str]) -> bool:
 
 def _words(text: str) -> list[str]:
     return usual_words(text) if words_of(text) else []
+
+
+def _all_words(text: str) -> list[str]:
+    """Also a "please" or "thanks" at the end, and without quotation marks around them."""
+    return [word.strip("'") for word in _words(f"{GAP} {text} {GAP}")[1:-1]]
+
+
+def _evened(text: str) -> str:
+    """With signs that can be written in several ways, or left out, all the same."""
+    text = re.sub("[\u093c\u200c\u200d]", "", unicodedata.normalize("NFC", text))
+    return text.replace("ँ", "ं").replace("’", "'")
 
 
 def _telling_words(text: str) -> set[str]:

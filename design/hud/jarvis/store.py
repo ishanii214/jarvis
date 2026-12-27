@@ -6,6 +6,7 @@ import errno
 import json
 import os
 import secrets
+import shutil
 import time
 from collections.abc import Callable
 from contextlib import suppress
@@ -27,6 +28,7 @@ NAMES = {
     "settings.json": "The settings",
     "memory.json": "The remembered facts",
     "reminders.json": "The reminders",
+    "plans.json": "The planned jobs",
     "desk.json": "What you chose for the window",
     "notes.txt": "Your notes",
     ".env": "The key",
@@ -123,6 +125,12 @@ def write_bytes(path: Path, data: bytes) -> None:
 def rename(old: Path, new: Path) -> None:
     """Renames a file or folder, also when a virus scanner holds it for a moment. Raises OSError."""
     _repeat(lambda: os.rename(old, new), WRITE_TRIES, WRITE_PAUSE)
+
+
+def remove_folder(path: Path) -> None:
+    """Removes a folder with all that is in it, also when a virus scanner holds a file for a moment."""
+    with suppress(OSError):
+        _repeat(lambda: shutil.rmtree(path), WRITE_TRIES, WRITE_PAUSE)
 
 
 def plain_reason(error: OSError) -> str:

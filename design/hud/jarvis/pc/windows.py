@@ -10,6 +10,7 @@ import threading
 import time
 import winreg
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from ctypes import wintypes
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
@@ -50,6 +51,12 @@ WS_EX_TOOLWINDOW = 0x80
 WS_EX_APPWINDOW = 0x40000
 DWMWA_CLOAKED = 14
 CF_UNICODETEXT = 13
+MOVABLE = 0x2
+# How programs hand each other text with headings and tables. The numbers count bytes from the very beginning.
+HTML_HEAD = "Version:0.9\r\nStartHTML:{:010}\r\nEndHTML:{:010}\r\nStartFragment:{:010}\r\nEndFragment:{:010}\r\n"
+HTML_AROUND = "<html><body>\r\n<!--StartFragment-->", "<!--EndFragment-->\r\n</body></html>"
+# A window that only gets messages and is never seen
+ONLY_MESSAGES = -3
 FIXED_DRIVE = 3
 ADJUST_AND_QUERY = 0x28
 ENABLED = 0x2
@@ -75,8 +82,17 @@ _user32.EnumWindows.argtypes = [_EnumProc, wintypes.LPARAM]
 _user32.EnumChildWindows.argtypes = [wintypes.HWND, _EnumProc, wintypes.LPARAM]
 _user32.GetWindow.argtypes = [wintypes.HWND, wintypes.UINT]
 _user32.GetWindow.restype = wintypes.HWND
-_user32.GetClipboardData.restype = wintypes.HANDLE
-_kernel32.GlobalLock.argtypes = _kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+_user32.OpenClipboard.argtypes = _user32.DestroyWindow.argtypes = [wintypes.HWND]
+_user32.GetClipboardData.restype = _user32.SetClipboardData.restype = wintypes.HANDLE
+_user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+_user32.CreateWindowExW.argtypes = [
+    wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, *[ctypes.c_int] * 4, wintypes.HWND, wintypes.HMENU,
+    wintypes.HINSTANCE, wintypes.LPVOID,
+]  # fmt: skip
+_user32.CreateWindowExW.restype = wintypes.HWND
+_kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+_kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+_kernel32.GlobalLock.argtypes = _kernel32.GlobalUnlock.argtypes = _kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
 _kernel32.GlobalLock.restype = wintypes.LPVOID
 _kernel32.GetCurrentProcess.restype = wintypes.HANDLE
 _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -182,14 +198,13 @@ class WindowsPc:
         except OSError as error:
             raise PcProblem("Windows didn't let Jarvis take a picture of the screen.") from error
 
+    def camera_picture(self, token: CancelToken) -> bytes:
+        from jarvis.pc.camera import take_picture
+
+        return take_picture(self._paths, token)
+
     def clipboard_text(self) -> str | None:
-        for _ in range(CLIPBOARD_TRIES):
-            if _user32.OpenClipboard(None):
-                break
-            time.sleep(CLIPBOARD_PAUSE)
-        else:
-            raise PcProblem("Another program is using the clipboard right now.")
-        try:
+        with _open_clipboard():
             handle = _user32.GetClipboardData(CF_UNICODETEXT)
             address = _kernel32.GlobalLock(handle) if handle else None
             if not address:
@@ -198,8 +213,22 @@ class WindowsPc:
                 return ctypes.wstring_at(address)
             finally:
                 _kernel32.GlobalUnlock(handle)
+
+    def copy_text(self, text: str, html: str = "") -> None:
+        # Notepad and most others expect the line ends of Windows, and a zero ends the text for all of them.
+        lines = text.replace("\0", "").replace("\r\n", "\n").replace("\n", "\r\n")
+        kinds = {CF_UNICODETEXT: f"{lines}\0".encode("utf-16-le", "replace")}
+        if html:
+            kinds[_user32.RegisterClipboardFormatW("HTML Format")] = _as_clipboard_html(html)
+        # Without a window of its own, whoever has emptied the clipboard may not put anything there.
+        window = _user32.CreateWindowExW(0, "STATIC", None, 0, 0, 0, 0, 0, ONLY_MESSAGES, None, None, None)
+        try:
+            with _open_clipboard(window):
+                _user32.EmptyClipboard()
+                for kind, data in kinds.items():
+                    _put_on_clipboard(kind, data)
         finally:
-            _user32.CloseClipboard()
+            _user32.DestroyWindow(window)
 
     def recycle(self, path: Path) -> None:
         import send2trash
@@ -311,6 +340,42 @@ def _sizes(path: Path) -> Iterator[int]:
                 yield os.lstat(os.path.join(folder, name)).st_size
             except OSError:
                 continue
+
+
+def _put_on_clipboard(kind: int, data: bytes) -> None:
+    memory = _kernel32.GlobalAlloc(MOVABLE, len(data))
+    address = _kernel32.GlobalLock(memory) if memory else None
+    if not address:
+        raise PcProblem("There isn't enough memory to copy that.")
+    ctypes.memmove(address, data, len(data))
+    _kernel32.GlobalUnlock(memory)
+    # From then on the memory belongs to Windows, but not when it has said no.
+    if not _user32.SetClipboardData(kind, memory):
+        _kernel32.GlobalFree(memory)
+        raise PcProblem("Windows didn't let Jarvis copy that. Try it again.")
+
+
+def _as_clipboard_html(html: str) -> bytes:
+    before, after = (part.encode() for part in HTML_AROUND)
+    middle = html.replace("\0", "").encode("utf-8", "replace")
+    begins = len(HTML_HEAD.format(0, 0, 0, 0))
+    ends = begins + len(before) + len(middle)
+    head = HTML_HEAD.format(begins, ends + len(after), begins + len(before), ends)
+    return head.encode() + before + middle + after + b"\0"
+
+
+@contextmanager
+def _open_clipboard(window: int | None = None) -> Iterator[None]:
+    for _ in range(CLIPBOARD_TRIES):
+        if _user32.OpenClipboard(window):
+            break
+        time.sleep(CLIPBOARD_PAUSE)
+    else:
+        raise PcProblem("Another program is using the clipboard right now.")
+    try:
+        yield
+    finally:
+        _user32.CloseClipboard()
 
 
 def _ask_com(ask: Callable[[], T], seconds: float, problem: str) -> T:

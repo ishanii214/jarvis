@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from jarvis.lines import PROBLEMS, Line
+from jarvis.lines import PROBLEMS, TROUBLE, Line
 from jarvis.settings import Settings, model_name
 
 if TYPE_CHECKING:
@@ -94,7 +94,7 @@ class Problem:
     def spoken(self) -> Line:
         """The first sentence. What follows is advice, which is better read."""
         first = self.text.partition(". ")[0].removesuffix(".")
-        return Line(f"{first}.", PROBLEMS[self.code])
+        return Line(f"{first}.", PROBLEMS[self.code], TROUBLE)
 
 
 def problem(code: str, model: str = "") -> Problem:

@@ -40,6 +40,7 @@ class DryRunPc:
         self._muted = False
         self._brightness = 50
         self._starts_with_windows = False
+        self._copied = "dry run clipboard"
         self._in_bin = 3, 4_500_000
         # Two that write at the same time would spoil each other's line.
         self._lock = threading.Lock()
@@ -104,19 +105,20 @@ class DryRunPc:
         self._starts_with_windows = on
 
     def screenshot(self) -> bytes:
-        from PIL import Image, ImageDraw
-
         self._note("screenshot")
-        picture = Image.new("RGB", SCREEN, "#0B1520")
-        middle = (SCREEN[0] // 2, SCREEN[1] // 2)
-        ImageDraw.Draw(picture).text(middle, "DRY RUN", fill="#DCE8F2", anchor="mm", font_size=96)
-        file = BytesIO()
-        picture.save(file, "JPEG", quality=85)
-        return file.getvalue()
+        return _drawn("DRY RUN")
+
+    def camera_picture(self, token: CancelToken) -> bytes:
+        self._note("camera_picture")
+        return _drawn("DRY RUN CAMERA")
 
     def clipboard_text(self) -> str | None:
         self._note("clipboard_text")
-        return "dry run clipboard"
+        return self._copied
+
+    def copy_text(self, text: str, html: str = "") -> None:
+        self._note("copy_text", text=text, html=html)
+        self._copied = text
 
     def recycle(self, path: Path) -> None:
         self._note("recycle", path=str(path))
@@ -151,6 +153,17 @@ class DryRunPc:
         line = {"time": datetime.now().isoformat(timespec="milliseconds"), "action": name, "args": args}
         with self._lock, open(self._paths.dry_run_log, "a", encoding="utf-8") as file:
             file.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+
+def _drawn(words: str) -> bytes:
+    from PIL import Image, ImageDraw
+
+    picture = Image.new("RGB", SCREEN, "#0B1520")
+    middle = (SCREEN[0] // 2, SCREEN[1] // 2)
+    ImageDraw.Draw(picture).text(middle, words, fill="#DCE8F2", anchor="mm", font_size=96)
+    file = BytesIO()
+    picture.save(file, "JPEG", quality=85)
+    return file.getvalue()
 
 
 def _not_started() -> ChildResult:

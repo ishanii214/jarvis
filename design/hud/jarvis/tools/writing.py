@@ -96,7 +96,7 @@ def renew_page(s: Services, page: Path) -> None:
     with contextlib.suppress(OSError, UnicodeError, ToolFailed, store.SaveError):
         text = page.read_text(encoding="utf-8", newline="")
         if not NEEDS_FILES.search(text):
-            _keep_old_version(s, page)
+            keep_old_version(s, page)
             data = _with_start(text).encode()
             store.write_bytes(page, data)
             s.own_files.note(page, data)
@@ -118,7 +118,7 @@ def tools(s: Services) -> list[Any]:
         ruling = not_blocked(judge_write(target, s.paths, adds=adds, is_own=is_own))
         must_be_file(target)
         if target.exists and mode == "new":
-            raise ToolFailed(_already_there(target.path))
+            raise ToolFailed(already_there(target.path))
         # Half a surrogate pair can't be saved in any encoding.
         text = text.encode("utf-8", "replace").decode()
         is_page, is_loose = ending(target.path) in WEB_PAGES, False
@@ -132,12 +132,12 @@ def tools(s: Services) -> list[Any]:
         s.require(ruling, lambda level: _card(s, level, ruling, target, text, adds))
         check_again(s, {path: target})
         if not target.exists:
-            _write_new(target.path, text.encode())
+            write_new(target.path, text.encode())
             s.own_files.note(target.path, text.encode())
             return f"Created {target.path} ({len(text)} characters)."
         # Somebody may have changed it while the card was open.
         is_own = is_own and s.own_files.has(target.path)
-        backup = _keep_old_version(s, target.path)
+        backup = keep_old_version(s, target.path)
         with explaining(target.path):
             data = _with_added(target.path, text) if adds else text.encode()
         store.write_bytes(target.path, data)
@@ -251,14 +251,11 @@ def _changes(path: Path, text: str) -> str:
     return "\n".join(lines) if changed <= MOST_CHANGED_LINES else ""
 
 
-def _already_there(path: Path) -> str:
-    return (
-        f"{path} already exists, so nothing was written. "
-        "Use append to add to it, replace to change it, or another name."
-    )
+def already_there(path: Path, instead: str = "Use append to add to it, replace to change it, or another name.") -> str:
+    return f"{path} already exists, so nothing was written. {instead}"
 
 
-def _keep_old_version(s: Services, path: Path) -> Path:
+def keep_old_version(s: Services, path: Path) -> Path:
     backup = store.unused(s.paths.backups / f"{datetime.now():%Y%m%d-%H%M%S}-{path.name}")
     try:
         shutil.copy2(path, backup)
@@ -269,13 +266,13 @@ def _keep_old_version(s: Services, path: Path) -> Path:
     return backup
 
 
-def _write_new(path: Path, data: bytes) -> None:
+def write_new(path: Path, data: bytes) -> None:
     with explaining(path):
         path.parent.mkdir(parents=True, exist_ok=True)
         try:
             file = open(path, "xb")
         except FileExistsError:
-            raise ToolFailed(_already_there(path)) from None
+            raise ToolFailed(already_there(path)) from None
         try:
             with file:
                 file.write(data)

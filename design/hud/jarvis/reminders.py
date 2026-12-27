@@ -17,6 +17,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 Repeat = Literal["none", "daily", "weekdays", "weekly", "monthly", "yearly"]
+REPEATS: dict[Repeat, str] = {
+    "none": "",
+    "daily": "every day",
+    "weekdays": "every weekday",
+    "weekly": "every week",
+    "monthly": "every month",
+    "yearly": "every year",
+}
 
 LATE = timedelta(minutes=2)
 FIRED_KEPT = 20
@@ -78,7 +86,7 @@ class Reminders:
         with self._changed:
             state = self._state
             reminder = Reminder(f"r{state.next}", text, due, repeat)
-            entry = _Entry(reminder, first, _written(now))
+            entry = _Entry(reminder, first, written(now))
             new = _State(state.next + 1, (*state.waiting, entry), state.fired)
             self._save(new)
             self._state = new
@@ -159,10 +167,10 @@ class Reminders:
                 "when Jarvis started. Jarvis has to be started again."
             )
         waiting = [
-            _describe(entry.reminder) | {"first": _written(entry.first), "created": entry.created}
+            _describe(entry.reminder) | {"first": written(entry.first), "created": entry.created}
             for entry in state.waiting
         ]
-        fired = [{"id": old.id, "text": old.text, "due": _written(old.due)} for old in state.fired]
+        fired = [{"id": old.id, "text": old.text, "due": written(old.due)} for old in state.fired]
         write_json(self._path, {"format": 1, "next": state.next, "reminders": waiting, "fired": fired})
 
 
@@ -210,10 +218,10 @@ def _after_firing(state: _State, announced: set[str], now: datetime) -> _State:
 
 
 def _describe(reminder: Reminder) -> dict[str, str]:
-    return {"id": reminder.id, "text": reminder.text, "due": _written(reminder.due), "repeat": reminder.repeat}
+    return {"id": reminder.id, "text": reminder.text, "due": written(reminder.due), "repeat": reminder.repeat}
 
 
-def _written(time: datetime) -> str:
+def written(time: datetime) -> str:
     return time.isoformat(timespec="minutes" if not time.second else "seconds")
 
 
@@ -234,7 +242,7 @@ def _parse(value: Any) -> _State:
 
 def _parse_entry(item: Any) -> _Entry:
     reminder = _parse_reminder(item)
-    return _Entry(reminder, _parse_time(str(item.get("first", item["due"]))), str(item.get("created", "")))
+    return _Entry(reminder, parse_time(str(item.get("first", item["due"]))), str(item.get("created", "")))
 
 
 def _parse_reminder(item: Any) -> Reminder:
@@ -243,9 +251,9 @@ def _parse_reminder(item: Any) -> Reminder:
     repeat = item.get("repeat", "none")
     if repeat not in get_args(Repeat):
         raise ValueError("a reminder repeats in a way that isn't known")
-    return Reminder(item["id"], item["text"], _parse_time(item["due"]), repeat)
+    return Reminder(item["id"], item["text"], parse_time(item["due"]), repeat)
 
 
-def _parse_time(text: str) -> datetime:
+def parse_time(text: str) -> datetime:
     time = datetime.fromisoformat(text)
     return time if time.tzinfo is None else time.astimezone().replace(tzinfo=None)

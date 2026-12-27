@@ -55,6 +55,7 @@ class Paths:
     settings_file: Path
     memory_file: Path
     reminders_file: Path
+    plans_file: Path
     backups: Path
     logs: Path
     pack: Path
@@ -69,6 +70,11 @@ class Paths:
     music: Path
     videos: Path
     startup: Path
+
+    @property
+    def attached(self) -> Path:
+        """Copies of what the owner has attached to a message. It is emptied at every start, as all of `work`."""
+        return self.work / "attached"
 
 
 @dataclass(frozen=True)
@@ -167,6 +173,7 @@ def make_paths(program: Path, root: Path, dry_run: bool) -> Paths:
         settings_file=data / "settings.json",
         memory_file=data / "memory.json",
         reminders_file=data / "reminders.json",
+        plans_file=data / "plans.json",
         backups=data / "backups",
         logs=data / "logs",
         pack=data / "modules.pack",

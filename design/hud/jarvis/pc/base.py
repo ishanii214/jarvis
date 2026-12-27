@@ -85,7 +85,16 @@ class Pc(Protocol):
         """The main screen as a JPEG."""
         ...
 
+    def camera_picture(self, token: CancelToken) -> bytes:
+        """What the camera sees at this moment, as a JPEG."""
+        ...
+
     def clipboard_text(self) -> str | None: ...
+
+    def copy_text(self, text: str, html: str = "") -> None:
+        """Puts this text on the clipboard, in the place of whatever is there. html: the same with headings and tables,
+        for programs such as Word."""
+        ...
 
     def recycle(self, path: Path) -> None: ...
 

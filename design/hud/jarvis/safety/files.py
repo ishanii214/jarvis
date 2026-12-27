@@ -162,6 +162,10 @@ class Landmarks:
         return is_inside(self.home, self.root)
 
     @cached_property
+    def attached(self) -> Path:
+        return _real(self.paths.attached)
+
+    @cached_property
     def browser(self) -> Path:
         """Where the browser in Jarvis's own window keeps its data."""
         return _real(self.paths.webview)
@@ -265,6 +269,11 @@ def is_at_home(path: Path, is_folder: bool, marks: Landmarks) -> bool:
     return bool(around)
 
 
+def is_attached(t: Target, marks: Landmarks) -> bool:
+    """Whether it is a file that the owner has attached to a message. Then they have handed it to Jarvis themselves."""
+    return t.exists and not t.is_folder and is_inside(t.path, marks.attached)
+
+
 def is_secret(path: Path, marks: Landmarks) -> bool:
     return is_secret_by_name(_names(path)) or is_inside(path, marks.registry) or is_inside(path, marks.browser)
 
@@ -296,11 +305,12 @@ def judge_list(t: Target, p: Paths | Landmarks) -> Ruling:
 
 
 def judge_read(t: Target, p: Paths | Landmarks) -> Ruling:
-    if is_secret(t.path, landmarks(p)):
+    marks = landmarks(p)
+    if is_secret(t.path, marks):
         return SECRET
     return strictest(
         READ_PASSWORDS if suggests_passwords(t.path.name) else ALLOWED,
-        ALLOWED if t.at_home else READ_ELSEWHERE,
+        ALLOWED if t.at_home or is_attached(t, marks) else READ_ELSEWHERE,
     )
 
 
@@ -317,10 +327,17 @@ def judge_open(t: Target, p: Paths | Landmarks, *, is_own: bool = False) -> Ruli
 
 
 def judge_write(
-    t: Target, p: Paths | Landmarks, *, adds: bool = False, is_own: bool = False, is_loose: bool = False
+    t: Target,
+    p: Paths | Landmarks,
+    *,
+    adds: bool = False,
+    is_own: bool = False,
+    is_loose: bool = False,
+    is_document: bool = False,
 ) -> Ruling:
     """adds: what is in the file stays there. is_own: Jarvis wrote all that is in it.
-    is_loose: a web page that can run what is in other files.
+    is_loose: a web page that can run what is in other files. is_document: Jarvis puts the file together itself, out of
+    parts that can't run.
     """
     if ending(t.path) in PARTS_OF_PAGES:
         # Whatever goes into a page has to be wanted, also into one of Jarvis's own, because judge_open() relies on that.
@@ -333,10 +350,15 @@ def judge_write(
     return strictest(
         _judge_change(t.path, landmarks(p)),
         ALLOWED if RUN_BY_THEMSELVES.isdisjoint(_names(t.path)[:-1]) else WRITE_PROFILE,
-        ALLOWED if ending(t.path) in PLAIN_TEXT else WRITE_UNKNOWN,
+        ALLOWED if is_document or ending(t.path) in PLAIN_TEXT else WRITE_UNKNOWN,
         WRITE_REPLACES if t.exists and not (adds or is_own) else ALLOWED,
         ALLOWED if t.at_home else WRITE_ELSEWHERE,
     )
+
+
+def judge_make(t: Target, p: Paths | Landmarks) -> Ruling:
+    """Judges making a new video, sound or picture. Nothing in such a file can run."""
+    return strictest(_judge_change(t.path, landmarks(p)), ALLOWED if t.at_home else WRITE_ELSEWHERE)
 
 
 def judge_move(source: Target, destination: Target, p: Paths | Landmarks) -> Ruling:
@@ -345,7 +367,7 @@ def judge_move(source: Target, destination: Target, p: Paths | Landmarks) -> Rul
     new_kind = ending(destination.path)
     changes_kind = not source.is_folder and not destination.is_folder and new_kind != ending(source.path)
     return strictest(
-        _judge_change(source.path, marks),
+        ALLOWED if is_attached(source, marks) else _judge_change(source.path, marks),
         _judge_change(destination.path, marks),
         PROTECTED if _is_fixed(source.path, marks) else ALLOWED,
         RENAME_UNKNOWN if changes_kind and new_kind not in SAFE_TO_OPEN else ALLOWED,

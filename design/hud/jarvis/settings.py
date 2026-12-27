@@ -11,12 +11,14 @@ from pathlib import Path
 from typing import Any, Literal
 
 from jarvis.store import SaveError, read_bytes, read_json, write_json
+from jarvis.tongues import TONGUES
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 LOWEST_THRESHOLD, HIGHEST_THRESHOLD = 0.1, 0.9
 LAST_SPEAKER = 108
 SERVICES = ("auto", "built-in")
-LANGUAGES = ("both", "en", "hi")
+# "auto" is whichever language is spoken, "both" is Hindi and English.
+LANGUAGES = ("auto", "both", *TONGUES)
 # What Jarvis notes down for itself. The owner has never seen these names.
 OWN_NOTES = ("model_before", "model_is_new")
 LONGEST_NAME = 40
@@ -36,7 +38,10 @@ class Settings:
     voice_id: str = ""
     voice_name: str = ""
     voice_model: str = "eleven_flash_v2_5"
-    languages: str = "both"
+    language: str = "auto"
+    keep_talks: bool = True
+    morning_briefing: bool = True
+    warnings: bool = True
     model_before: str = ""
     model_is_new: bool = False
 
@@ -62,7 +67,10 @@ ALLOWED: dict[str, Callable[[Any], bool]] = {
     "voice_id": _fits(r"[A-Za-z0-9_-]{0,64}"),
     "voice_name": lambda value: isinstance(value, str) and len(value) <= LONGEST_NAME,
     "voice_model": _fits(r"[a-z0-9_.-]{1,64}"),
-    "languages": lambda value: value in LANGUAGES,
+    "language": lambda value: value in LANGUAGES,
+    "keep_talks": lambda value: isinstance(value, bool),
+    "morning_briefing": lambda value: isinstance(value, bool),
+    "warnings": lambda value: isinstance(value, bool),
     "model_before": _fits(rf"({MODEL})?"),
     "model_is_new": lambda value: isinstance(value, bool),
 }

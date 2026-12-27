@@ -218,20 +218,20 @@ def open_page(s: Services, url: str) -> str:
     if ruling == CARRIES and has_only_their_words(values_in(address), s.said()):
         # Such as a search for what the owner has just named
         ruling = ALLOWED
-    s.require(ruling, lambda level: _card(address, ruling, level))
+    s.require(ruling, lambda level: address_card(address, ruling, level))
     s.pc.open_url(address)
     s.apps.opened_at = time.monotonic()
     return address
 
 
-def _card(address: str, ruling: Ruling, level: Level) -> Card:
+def address_card(address: str, ruling: Ruling, level: Level, tool: str = "open_website") -> Card:
     if ruling in DRAFTS.values() and (draft := draft_in(address)):
         return _draft_card(draft, ruling, level)
     blocks = [Block("Full address", "text", address)]
     if sent := sent_along(address):
         blocks.insert(0, Block("What goes to the site", "text", sent))
     return make_card(
-        tool="open_website",
+        tool=tool,
         level=level,
         title="Open this web page?",
         rows=[("Site", host_of(address)), ("Why you're asked", ruling.reason)],

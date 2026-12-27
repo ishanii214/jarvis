@@ -3,10 +3,11 @@
 For a picture in a file it runs as a script of its own, because a small one from a stranger can stand for gigabytes.
 Here that costs no more than this process (see tools/reading.py).
 
-    python -I -X utf8 pictures.py {the file} {an empty folder}
+    python -I -X utf8 pictures.py {the file} {an empty folder} [clear]
 
-The picture goes into the file "picture". The file "ended" says how large it was before, or that it is damaged. Where
-that is missing, there wasn't enough time or memory.
+The picture goes into the file "picture". With "clear", what one can look through stays like that, and lines and letters
+stay sharp: the picture is a PNG then, unless it is a photo. The file "ended" says how large it was before, or that it
+is damaged. Where that is missing, there wasn't enough time or memory.
 """
 
 from __future__ import annotations
@@ -30,12 +31,16 @@ MOST_POINTS = 40_000_000
 WEBP_SIDE = 0x3FFF
 
 LONGEST_SIDE = 2576
+# A PNG is much larger than a JPEG of the same size.
+LONGEST_CLEAR = 1600
 JPEG_QUALITY = 85
+# A photo is a JPEG already, or becomes many times larger as a PNG. Something drawn hardly does.
+DRAWN, MOST_FOR_DRAWN = ("PNG", "BMP", "GIF", "TIFF"), 2
 ORIENTATION = 0x0112
 FIRST_ON_ITS_SIDE = 5
 
 
-def main(source: Path, folder: Path) -> None:
+def main(source: Path, folder: Path, stays_clear: bool = False) -> None:
     from PIL import Image
 
     # Its own limit would refuse real photos of 200 million points. Here the limit of memory does the work.
@@ -45,7 +50,16 @@ def main(source: Path, folder: Path) -> None:
         with Image.open(source, formats=FORMATS) as opened:
             points = opened.width * opened.height
             width, height = _size_upright(opened)
-            (folder / PICTURE).write_bytes(pack(upright(opened, LONGEST_SIDE, LONGEST_SIDE)))
+            if stays_clear and opened.has_transparency_data:
+                data = _pack_clear(opened)
+            else:
+                # Pillow forgets the kind when it changes anything.
+                kind = opened.format
+                picture = upright(opened, LONGEST_SIDE, LONGEST_SIDE)
+                data = pack(picture)
+                if stays_clear and kind in DRAWN and len(sharp := _as_png(picture)) <= MOST_FOR_DRAWN * len(data):
+                    data = sharp
+            (folder / PICTURE).write_bytes(data)
         ended = f"{width} {height}"
     except MemoryError:
         return
@@ -61,6 +75,20 @@ def pack(picture: Picture) -> bytes:
     picture.thumbnail((LONGEST_SIDE, LONGEST_SIDE))
     file = BytesIO()
     picture.convert("RGB").save(file, "JPEG", quality=JPEG_QUALITY)
+    return file.getvalue()
+
+
+def _pack_clear(opened: Picture) -> bytes:
+    from PIL import ImageOps
+
+    small = opened.convert("RGBA")
+    small.thumbnail((LONGEST_CLEAR, LONGEST_CLEAR))
+    return _as_png(ImageOps.exif_transpose(small))
+
+
+def _as_png(picture: Picture) -> bytes:
+    file = BytesIO()
+    picture.save(file, "PNG")
     return file.getvalue()
 
 
@@ -138,4 +166,4 @@ def _on_white(picture: Picture) -> Picture:
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    main(Path(sys.argv[1]), Path(sys.argv[2]), stays_clear="clear" in sys.argv[3:])
