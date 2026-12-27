@@ -48,8 +48,8 @@ function takeLook(name) {
     document.querySelector(`#tint feFunc${part}`).setAttribute("tableValues", table.map(value => value.toFixed(3)).join(" "));
   });
   for (const recolour of followers) recolour();
-  // It may show which one is chosen.
-  pop?.update?.();
+  // Their list shows which one is chosen. Whatever else may be open has nothing to do with it.
+  if (pop?.trigger === get("colours")) pop.update();
 }
 
 function changeLook(name) {
@@ -63,8 +63,13 @@ function changeLook(name) {
   const core = get("ring").getBoundingClientRect();
   root.style.setProperty("--from-x", `${core.x + core.width / 2}px`);
   root.style.setProperty("--from-y", `${core.y + core.height / 2}px`);
+  root.style.viewTransitionName = "look";
+  const change = document.startViewTransition(() => {
+    root.style.viewTransitionName = "";
+    takeLook(name);
+  });
   // Without its picture, for example because the window has just been hidden, the change is made all the same.
-  document.startViewTransition(() => takeLook(name)).finished.catch(() => {});
+  change.finished.catch(() => {});
 }
 
 function nextLook() {

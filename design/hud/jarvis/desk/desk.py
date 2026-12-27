@@ -22,13 +22,13 @@ from jarvis.desk.choices import LONGEST_LINK_NAME, MOST_FAVOURITES, MOST_LINKS, 
 from jarvis.desk.gauges import Gauges, disks
 from jarvis.desk.looks import LOOKS, next_look
 from jarvis.desk.notes import FULL, LONGEST, Notepad
-from jarvis.desk.owner import first_name
 from jarvis.desk.pictures import ENDINGS, Frame
 from jarvis.desk.rounds import Round
 from jarvis.desk.usb import plugged_in
 from jarvis.desk.web import WebProblem
 from jarvis.errands import Errands
 from jarvis.pc.base import PcProblem
+from jarvis.plans import MOST_PLANS
 from jarvis.power import SECONDS
 from jarvis.safety.approvals import ANSWER_FIRST, make_card
 from jarvis.safety.levels import Level
@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from jarvis.pc.base import AppEntry, Pc
     from jarvis.paths import Paths
     from jarvis.power import PowerCountdown
+    from jarvis.plans import PlannedJob, Plans
     from jarvis.reminders import Reminder, Reminders
     from jarvis.safety.approvals import Approvals, Card
     from jarvis.tools.apps import AppList
@@ -127,6 +128,7 @@ USUAL = (
 NO_SUCH_APP = "That app isn't installed any more."
 PAST = "That time has already passed."
 TOO_MANY = f"There are already {MOST_REMINDERS} reminders. Remove some first."
+TOO_MANY_PLANS = f"There are already {MOST_PLANS} planned jobs. Remove some first."
 NOT_A_LINK = "That isn't a web address Jarvis can open."
 MANY_LINKS = f"There is room for {MOST_LINKS} links. Remove one first."
 MANY_FAVOURITES = f"There is room for {MOST_FAVOURITES} favourites. Remove one first."
@@ -144,6 +146,7 @@ class Desk:
         pc: Pc,
         apps: AppList,
         reminders: Reminders,
+        plans: Plans,
         power: PowerCountdown,
         approvals: Approvals,
         emit: Callable[[Event], None],
@@ -157,6 +160,7 @@ class Desk:
         self._pc = pc
         self._apps = apps
         self._reminders = reminders
+        self._plans = plans
         self._power = power
         self._approvals = approvals
         self._emit = emit
@@ -168,7 +172,6 @@ class Desk:
         self._typed: deque[str] = deque(maxlen=1)
         self._frame = Frame(None if is_trial else paths.pictures)
         self._shown: dict[str, Event] = {}
-        self._owner = ""
         self._is_seen = True
         self._watches_programs = False
         self._cities: list[weather.City] = []
@@ -235,8 +238,6 @@ class Desk:
         self._show_choices()
         self._hands.do(lambda: self._keep_look(self._look))
         self._hands.do(lambda: self._try(self._show_notes))
-        if not self._is_trial:
-            self._hands.do(self._show_owner)
         self._hands.start()
         self._slow.start()
         for turn in self._rounds:
@@ -299,6 +300,8 @@ class Desk:
                 return lambda: self._press(action)
             case ("remind", str(text), str(when), str(repeat)) if repeat in REPEATS:
                 return lambda: self._remind(text, when, repeat)
+            case ("plan", str(text), str(when), str(repeat)) if repeat in REPEATS:
+                return lambda: self._plan(text, when, repeat)
             case ("unremind", str(reminder_id)):
                 return lambda: self._unremind(reminder_id)
             case ("power", str(action)) if action in POWER:
@@ -380,10 +383,12 @@ class Desk:
         return GAUGES_ON_BATTERY if on_battery else None
 
     def _show_reminders(self) -> None:
+        """The planned jobs stand among them, because the owner looks for both by their time."""
+        jobs = [_describe(plan) | {"job": True} for plan in self._plans.active()]
         self._show(
             {
                 "type": "reminders",
-                "items": [_describe(reminder) for reminder in self._reminders.active()],
+                "items": [*(_describe(reminder) for reminder in self._reminders.active()), *jobs],
                 "past": [_describe(reminder) for reminder in self._reminders.recent()],
             }
         )
@@ -497,13 +502,8 @@ class Desk:
                     "has_apps": self._is_loaded.is_set(),
                     "look": self._look,
                     "look_stays": now.look_stays,
-                    "owner": self._owner,
                 }
             )
-
-    def _show_owner(self) -> None:
-        self._owner = first_name()
-        self._show_choices()
 
     def _show_notes(self) -> None:
         self._show({"type": "notes", "text": self._notes.read()})
@@ -782,8 +782,24 @@ class Desk:
             self._reminders.add(words, due, repeat)
             self._show_reminders()
 
+    def _plan(self, text: str, when: str, repeat: str) -> None:
+        """A job in the owner's own words. It is done at its time, whether they are at the PC or not."""
+        now = self._reminders.now()
+        words = " ".join(text.split())[:LONGEST_REMINDER]
+        due = _read_time(when, now)
+        if not words or due is None:
+            return
+        if repeat == "none" and due <= now:
+            self._hint(PAST)
+        elif len(self._plans.active()) >= MOST_PLANS:
+            self._hint(TOO_MANY_PLANS)
+        else:
+            self._plans.add(words, due, repeat, (words,), is_own=True)
+            self._show_reminders()
+
     def _unremind(self, reminder_id: str) -> None:
-        self._reminders.cancel(reminder_id)
+        if not self._reminders.cancel(reminder_id):
+            self._plans.cancel(reminder_id)
         self._show_reminders()
 
     def _ask_to_empty_bin(self) -> None:
@@ -882,7 +898,7 @@ def _is_number(given: Any, most: int) -> bool:
     return type(given) is int and 0 <= given <= most
 
 
-def _describe(reminder: Reminder) -> dict[str, str]:
+def _describe(reminder: Reminder | PlannedJob) -> dict[str, Any]:
     return {
         "id": reminder.id,
         "text": reminder.text,

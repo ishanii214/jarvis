@@ -40,6 +40,10 @@ const REPEATS = {
   none: "Once", daily: "Every day", weekdays: "Monday to Friday", weekly: "Every week", monthly: "Every month",
   yearly: "Every year",
 };
+const WHO = {
+  remind: {name: "Remind me", ask: "What should Jarvis remind you of?", add: "Add reminder"},
+  plan: {name: "Jarvis does it", ask: "What should Jarvis do then?", add: "Plan it"},
+};
 const WINDS = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"];
 const TIMERS = [1, 5, 10, 15, 30, 60];
 const LANGUAGES = {en: "English", hi: "हिन्दी"};
@@ -167,13 +171,13 @@ function drawDials() {
   circle(date, 45.5, 1.3, "solid-ring");
   // The seconds run round the edge. Below the number: how much of the day is over.
   rings.seconds = gauge(date, 50.5, 5.4, 0, 359.9);
-  rings.day = gauge(date, 30, 1.8, 250, 110, "second");
+  rings.day = gauge(date, 38.5, 1.8, 250, 110, "second");
 
   const energy = dial("energy");
-  circle(energy, 56.5, 3, "solid-ring glows");
-  ring(energy, 46.5, 11, 0, 359.9, "low-ring");
-  ring(energy, 46.5, 11, 205, 330, "mid-ring");
-  rings.battery = gauge(energy, 36.5, 5.4, 0, 359.9);
+  circle(energy, 57.5, 3, "solid-ring glows");
+  ring(energy, 50, 8, 0, 359.9, "low-ring");
+  ring(energy, 50, 8, 205, 330, "mid-ring");
+  rings.battery = gauge(energy, 42, 5, 0, 359.9);
 
   const menu = dial("menu");
   ring(menu, 52, 8, 0, 142, "solid-ring glows");
@@ -182,14 +186,14 @@ function drawDials() {
   const net = dial("net");
   ring(net, 58, 2.6, -90, 175, "solid-ring glows");
   ring(net, 53, 2.2, -90, 90, "solid-ring");
-  for (const [from, to] of [[-84, -40], [-34, 28], [40, 96], [118, 150], [176, 236], [246, 268]]) ring(net, 45.5, 8, from, to, "low-ring");
-  ring(net, 45.5, 8, 100, 114, "mid-ring");
-  rings.up = gauge(net, 36, 4.6, -90, 90);
-  rings.down = gauge(net, 36, 4.6, 268, 92);
+  for (const [from, to] of [[-84, -40], [-34, 28], [40, 96], [118, 150], [176, 236], [246, 268]]) ring(net, 47.6, 5.6, from, to, "low-ring");
+  ring(net, 47.6, 5.6, 100, 114, "mid-ring");
+  rings.up = gauge(net, 41, 4, -90, 90);
+  rings.down = gauge(net, 41, 4, 268, 92);
 
   const sky = dial("sky");
   circle(sky, 56, 4.6, "solid-ring glows");
-  rings.humidity = gauge(sky, 44, 9, 0, 359.9);
+  rings.humidity = gauge(sky, 46.5, 6, 0, 359.9);
   rings.rain = gauge(sky, 50.5, 1.8, 0, 359.9, "second");
 }
 
@@ -205,7 +209,7 @@ function orbit(pieces) {
   return picture;
 }
 
-function showGauges({cpu, cores, ghz, memory, swap, net, disk: diskNow, battery, on_for, address, card: way, programs, temperature}) {
+function showGauges({cpu, cores, ghz, memory, swap, net, disk: diskNow, battery, on_for, address, card: way, programs}) {
   hasCome("system", "energy", "net", "traffic", "fan-system");
   put("cpu", `${cpu}%`);
   put("ram", `${memory.percent}%`);
@@ -220,9 +224,8 @@ function showGauges({cpu, cores, ghz, memory, swap, net, disk: diskNow, battery,
   fans.speed((ghz ?? 0) / fastest * 100);
   fans.cores.forEach((core, n) => core(cores[n] ?? 0));
   const running = programs ? `, ${programs} programs are running` : "";
-  const heat = typeof temperature === "number" ? `, ${temperature} °C` : "";
-  get("cpu").setAttribute("aria-label", `Processor ${cpu}%${heat}${running}. What is using it`);
-  get("cpu").title = `What is using the processor${heat}${running}`;
+  get("cpu").setAttribute("aria-label", `Processor ${cpu}%${running}. What is using it`);
+  get("cpu").title = `What is using the processor${running}`;
   get("ram").setAttribute("aria-label", `Memory ${memory.used} of ${memory.total} GB. What is using it`);
   get("ram").title = `${memory.used} of ${memory.total} GB in use. What is using it`;
   get("swap").title = `Memory on the disk: ${swap.used} of ${swap.total} GB in use`;
@@ -436,11 +439,12 @@ function showNextReminder(now) {
   put("timer", seconds < 3600 ? minutesAndSeconds(seconds) : "Timer");
 }
 
-function reminderRow({id, text, due, repeat}, day) {
+function reminderRow({id, text, due, repeat, job}, day) {
   const row = make("li");
   const words = make("span", "", text);
   const when = new Date(due);
-  const details = [day ? "" : inWords(when, {weekday: "short", day: "numeric", month: "short"}), repeat === "none" ? "" : REPEATS[repeat]];
+  const date = day ? "" : inWords(when, {weekday: "short", day: "numeric", month: "short"});
+  const details = [date, repeat === "none" ? "" : REPEATS[repeat], job ? WHO.plan.name : ""];
   if (details.some(Boolean)) words.append(make("small", "", details.filter(Boolean).join(", ")));
   row.append(make("b", "", clockTime(when)), words, askTwice(makeButton("", "Delete", () => {}), () => ask("desk", "unremind", id)));
   return row;
@@ -457,7 +461,7 @@ function openDay(day, trigger) {
   const parts = [list];
   if (!isPast) {
     const text = make("input");
-    text.placeholder = "What should Jarvis remind you of?";
+    text.placeholder = WHO.remind.ask;
     text.maxLength = 200;
     text.setAttribute("aria-label", "What");
     const time = make("input", "half");
@@ -468,11 +472,19 @@ function openDay(day, trigger) {
     const repeat = make("select", "half");
     repeat.setAttribute("aria-label", "How often");
     for (const [value, words] of Object.entries(REPEATS)) repeat.append(new Option(words, value));
-    parts.push(makeForm([text, time, repeat], "Add reminder", () => {
+    const who = make("select");
+    who.setAttribute("aria-label", "Who does it");
+    for (const [value, {name}] of Object.entries(WHO)) who.append(new Option(name, value));
+    const form = makeForm([text, who, time, repeat], WHO.remind.add, () => {
       if (!text.value.trim() || !time.value) return;
-      ask("desk", "remind", text.value, `${dayKey(day)}T${time.value}`, repeat.value);
+      ask("desk", who.value, text.value, `${dayKey(day)}T${time.value}`, repeat.value);
       text.value = "";
-    }));
+    });
+    who.addEventListener("change", () => {
+      text.placeholder = WHO[who.value].ask;
+      form.querySelector("button").textContent = WHO[who.value].add;
+    });
+    parts.push(form);
   }
   openPop(inWords(day, {weekday: "long", day: "numeric", month: "long"}), trigger, parts, {update});
 }
@@ -627,9 +639,10 @@ function showPicture({picture: data, name, number, count, kind, runs}) {
 function showNotes({text}) {
   const note = get("note");
   hasCome("notes");
-  // Jarvis may add a line while the owner is writing. Then both stay.
-  if (!noteTimer) note.value = text;
-  else if (text.startsWith(savedNote)) note.value += text.slice(savedNote.length);
+  // Jarvis may add a line while the owner is writing. Then both stay, and the next letter goes to the same place as before.
+  if (document.activeElement === note && text.startsWith(savedNote)) {
+    note.setRangeText(text.slice(savedNote.length), note.value.length, note.value.length);
+  } else if (!noteTimer) note.value = text;
   savedNote = text;
 }
 
@@ -683,6 +696,7 @@ function showWeather(event) {
   get("city").title = `${event.city}, ${event.region}. Change the city`;
   put("weather-time", `Updated ${event.as_of}`);
   put("degrees", `${event.temperature}°`);
+  get("sky").classList.toggle("long", `${event.temperature}`.length > 2);
   put("sky", event.words);
   put("wind", `${event.wind_from} ${event.wind} KM/H`);
   showWind(WINDS.indexOf(event.wind_from) * 45);
@@ -764,7 +778,6 @@ function showChoices(event) {
   const isOther = event.topic !== chosen.topic || event.language !== chosen.language;
   chosen = event;
   showLook(event);
-  put("owner", event.owner || "Jarvis");
   get("topic").textContent = TOPICS[event.topic];
   get("headlines").lang = event.language;
   if (isOther) showNoHeadlines("Getting the news");
@@ -782,22 +795,26 @@ function showChoices(event) {
 }
 
 function openTopics(trigger) {
-  const [topics, languages] = [make("ul", "topics"), make("ul", "topics")];
-  const row = (words, isChosen, choose) => {
-    const button = makeButton("", words, choose);
-    button.setAttribute("aria-pressed", isChosen);
-    const item = make("li");
-    item.append(button);
-    return item;
+  // The buttons stay the same elements, because one of them may have the focus.
+  const buttons = new Map();
+  const makeList = (kind, names) => {
+    const list = make("ul", "topics");
+    list.append(...Object.entries(names).map(([id, name]) => {
+      const button = makeButton("", name, () => {
+        const {topic, language} = {...chosen, [kind]: id};
+        ask("desk", "news", topic, language);
+      });
+      buttons.set(button, () => chosen[kind] === id);
+      const item = make("li");
+      item.append(button);
+      return item;
+    }));
+    return list;
   };
-  const update = () => {
-    topics.replaceChildren(...Object.entries(TOPICS).map(([topic, name]) =>
-      row(name, topic === chosen.topic, () => ask("desk", "news", topic, chosen.language))));
-    languages.replaceChildren(...Object.entries(LANGUAGES).map(([language, name]) =>
-      row(name, language === chosen.language, () => ask("desk", "news", chosen.topic, language))));
-  };
+  const parts = [makeList("topic", TOPICS), make("p", "label", "Language"), makeList("language", LANGUAGES)];
+  const update = () => buttons.forEach((isChosen, button) => button.setAttribute("aria-pressed", isChosen()));
   update();
-  openPop("News", trigger, [topics, make("p", "label", "Language"), languages], {update});
+  openPop("News", trigger, parts, {update});
 }
 
 function showNews({topic, language, items}) {
@@ -1042,9 +1059,11 @@ function closeOverlays() {
 function openPrograms(trigger) {
   const list = make("ul");
   list.append(make("li", "faint", "Looking what is running"));
-  ask("desk", "programs", true);
   openPop("What is using this PC", trigger, [list], {close: () => ask("desk", "programs", false)});
-  if (pop) pop.programs = list;
+  if (!pop) return;
+  pop.programs = list;
+  // Only now, because the same list for another button may just have been closed.
+  ask("desk", "programs", true);
 }
 
 function showPrograms({items}) {
@@ -1066,7 +1085,6 @@ function showPrograms({items}) {
     return row;
   }));
   if (focused) list.querySelector(`[data-program="${CSS.escape(focused)}"] button`)?.focus();
-  placePop();
 }
 
 function openCity(trigger) {
@@ -1098,7 +1116,6 @@ function showCities({items, text}) {
     return row;
   });
   list.replaceChildren(...(rows.length ? rows : [make("li", "faint", text)]));
-  placePop();
 }
 
 function openLinks(trigger) {
@@ -1273,7 +1290,10 @@ function connectDesk() {
   get("days").addEventListener("keydown", walkDays);
   get("launcher-search").addEventListener("input", drawLauncher);
   get("launcher-search").addEventListener("keydown", event => {
-    if (event.key === "Enter") get("launcher-list").querySelector(".open")?.click();
+    if (event.key !== "Enter") return;
+    // The focus goes back to the conversation at once, and this key mustn't begin a line there.
+    event.preventDefault();
+    get("launcher-list").querySelector(".open")?.click();
   });
   connectSlider("volume", false);
   connectSlider("brightness", true);
@@ -1281,6 +1301,8 @@ function connectDesk() {
   document.addEventListener("pointerdown", event => {
     if (pop && !get("pop").contains(event.target) && !pop.trigger.contains(event.target)) closePop();
   });
+  // It may grow while it is open, and has to stay inside the window.
+  new ResizeObserver(placePop).observe(get("pop"));
   let timer = 0;
   addEventListener("resize", () => {
     showFullScreen();

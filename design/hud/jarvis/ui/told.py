@@ -12,8 +12,8 @@ if TYPE_CHECKING:
 MOST_TURNS = 200
 MOST_STEPS = 50
 
-FOR_A_MOMENT = ("level", "hint", "accepted", "give_back", "programs", "cities", "apps", "icon")
-NEW_TURN = ("user", "reply_open", "problem")
+FOR_A_MOMENT = ("level", "room", "hint", "accepted", "give_back", "copied", "programs", "cities", "apps", "icon")
+NEW_TURN = ("user", "reply_open", "problem", "recalled")
 IN_A_TURN = ("reply_text", "reply_note", "reply_break", "reply_close", "reply_drop", "sources")
 ENDS = {"card_close": "card", "countdown_close": "countdown", "notice_clear": "notice"}
 # With the first of the two, the trouble of the second is over.

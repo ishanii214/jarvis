@@ -8,16 +8,26 @@ const DRAW_EVERY = 100;
 const IDLE_AFTER = 400;
 const ABOVE_LATEST = 36;
 const LINE_SHOWN = 5000;
+const COPIED_SHOWN = 1800;
 const TOO_SOON = 700;
 const JUST_IN_FRONT = 400;
 const LONGEST_START = 60000;
 const SLOW_START = "Jarvis is taking much longer than usual to get ready. If it isn't ready in another minute, " +
   "close it and start it again.";
 
+// What stands in an empty conversation. Each day has four others, so that the owner comes across more of what Jarvis can do.
+const EXAMPLES = [
+  ["What is using my memory?", "Draw a birthday invitation.", "Set a timer for ten minutes.", "What did I ask yesterday?"],
+  ["Find my lease and open it.", "Make slides about Mars.", "Tell me the news daily at 8.", "Build a skill to sort photos."],
+  ["What am I holding up?", "Put my expenses into Excel.", "Kal 8 baje yaad dilana.", "Make a website for my shop."],
+  ["What is new on WhatsApp?", "Draw a logo for my shop.", "Find me a good laptop.", "Cut the end off my video."],
+];
+const DAY = 86400000;
+
 const get = id => document.getElementById(id);
 const body = document.body;
 const calm = matchMedia("(prefers-reduced-motion: reduce)");
-const narrow = matchMedia("(max-width: 999px)");
+const narrow = matchMedia("(max-width: 1079px), (max-height: 559px)");
 
 function make(tag, className, text) {
   const element = document.createElement(tag);
@@ -168,7 +178,7 @@ function showBattery(text) {
 
 // Markdown: text is split into blocks, and each block knows how to draw itself.
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
+const FENCE = /^ {0,3}(`{3,}|~{3,}) *([\w+#.-]{0,20})/;
 const HEADING = /^ {0,3}#{1,6} +/;
 const QUOTE = /^ {0,3}> ?/;
 const ITEM = /^( *)([-*+]|(\d{1,9})[.)])( +|$)/;
@@ -207,14 +217,18 @@ function addBlocks(parent, text, depth) {
 }
 
 function readCode(lines, at) {
-  const mark = FENCE.exec(lines[at])[1];
+  const [, mark, language] = FENCE.exec(lines[at]);
   const isEnd = line => line.trim().startsWith(mark) && !line.trim().replaceAll(mark[0], "");
   let end = at + 1;
   while (end < lines.length && !isEnd(lines[end])) end++;
   const code = lines.slice(at + 1, end).join("\n");
   return [end + 1, () => {
-    const box = make("pre");
-    box.append(make("code", "", code));
+    const box = make("div", "code");
+    const head = make("div", "code-head", language || "Code");
+    const text = make("pre");
+    head.append(copyButton("Copy this code", () => ({text: code})));
+    text.append(make("code", "", code));
+    box.append(head, text);
     return box;
   }];
 }
@@ -433,6 +447,99 @@ function apart(...parts) {
   return name;
 }
 
+// Copying an answer, or the code in it. The page of the window isn't a secure context, so the browser has no clipboard for
+// it. Python puts the text there and says how it went. The word on the button comes from the style sheet: whoever marks
+// the conversation with the mouse doesn't take it along.
+
+const copying = new Map();
+let copies = 0;
+
+function copyButton(what, take) {
+  const button = makeButton("copy", "", () => {
+    const id = String(++copies);
+    copying.set(id, word => {
+      show(word);
+      setTimeout(show, COPIED_SHOWN, "Copy");
+    });
+    const {text, html = ""} = take();
+    ask("copy", id, text, html);
+  });
+  const show = word => {
+    button.dataset.word = word;
+    button.setAttribute("aria-label", word === "Copy" ? what : word);
+  };
+  show("Copy");
+  return button;
+}
+
+function showCopied({id, problem}) {
+  copying.get(id)?.(problem ? "Not copied" : "Copied");
+  copying.delete(id);
+  if (problem) showLine(problem);
+}
+
+function addCopy(turn) {
+  if (!turn.querySelector(".stretch")) return;
+  const take = () => {
+    const parts = [...turn.children].filter(part => part.matches(".stretch, .sources"));
+    return {text: parts.map(part => plainBlocks(part)).join("\n\n"), html: styledText(parts)};
+  };
+  turn.querySelector(".label").append(" ", copyButton("Copy this answer", take));
+}
+
+// Without any style, as it goes into a chat or a plain file: lists keep their marks, and a table has tabs between its cells.
+
+function plainBlocks(parent, between = "\n\n") {
+  return [...parent.children].filter(block => !block.matches(".code-head")).map(plainBlock).join(between);
+}
+
+function plainBlock(block) {
+  if (block.matches("pre")) return block.textContent;
+  if (block.matches("div")) return plainBlocks(block);
+  if (block.matches("table")) return [...block.rows].map(row => [...row.cells].map(plainLine).join("\t")).join("\n");
+  if (block.matches("blockquote")) return plainBlocks(block).replace(/^/gm, "> ");
+  if (!block.matches("ul, ol")) return plainLine(block);
+  return [...block.children].map((item, n) => {
+    const mark = block.matches("ol") ? `${block.start + n}. ` : "- ";
+    const text = item.firstElementChild?.matches("button") ? plainLine(item) : plainBlocks(item, "\n");
+    return mark + text.replaceAll("\n", `\n${" ".repeat(mark.length)}`);
+  }).join("\n");
+}
+
+function plainLine(element) {
+  return [...element.childNodes].map(part => {
+    if (part.nodeType === Node.TEXT_NODE) return part.data;
+    if (part.matches("br")) return "\n";
+    if (!part.matches("button")) return plainLine(part);
+    const [name, address] = linkOf(part);
+    return [address, address.replace(/\/$/, "")].includes(name) ? name : `${name} (${address})`;
+  }).join("");
+}
+
+function linkOf(button) {
+  return [button.querySelector("bdi").textContent, button.title];
+}
+
+function styledText(parts) {
+  // For Word and for mail: headings, lists and tables are what they are, and links are links again.
+  const whole = make("div");
+  whole.append(...parts.map(part => part.cloneNode(true)));
+  for (const head of whole.querySelectorAll(".code-head")) head.remove();
+  for (const button of whole.querySelectorAll("button")) {
+    const [name, address] = linkOf(button);
+    const link = make("a", "", name);
+    link.href = address;
+    button.replaceWith(link);
+  }
+  for (const table of whole.querySelectorAll("table")) {
+    table.border = "1";
+    table.cellPadding = "6";
+    table.style.borderCollapse = "collapse";
+  }
+  for (const element of whole.querySelectorAll("[class]")) element.removeAttribute("class");
+  return new XMLSerializer().serializeToString(whole);
+}
+
 // The conversation
 
 let reply = null;
@@ -451,6 +558,11 @@ class Stretch {
   add(text) {
     this.text += text;
     this.timer ||= setTimeout(() => this.draw(), this.drawn.length ? DRAW_EVERY : 0);
+  }
+
+  show(text) {
+    this.text = text;
+    this.draw();
   }
 
   draw() {
@@ -476,6 +588,10 @@ function addTurn(kind, who, time) {
   return turn;
 }
 
+function whoAsks(spoken, planned) {
+  return planned ? "Planned job" : spoken ? "You, by voice" : "You";
+}
+
 function endStretch() {
   reply?.stretch?.draw();
   if (reply) reply.stretch = null;
@@ -485,6 +601,7 @@ function closeReply({note}) {
   if (!reply) return;
   endStretch();
   reply.turn.classList.remove("open");
+  addCopy(reply.turn);
   if (note) reply.turn.append(make("p", "stopped", note));
   reply = null;
 }
@@ -747,9 +864,99 @@ function showLine(text) {
   if (text) lineTimer = setTimeout(showLine, LINE_SHOWN, "");
 }
 
+// Files and pictures for the next message. Python has them, and says which there are.
+
+const PIECE = 768 * 1024;
+const LARGEST_FILE = 30 * 1024 * 1024;
+const arriving = new Set();
+let attached = [];
+let filesGiven = 0;
+let isSendingSoon = false;
+
+function attachFiles(files) {
+  for (const file of files) {
+    if (file.size > LARGEST_FILE) {
+      showLine(`${file.name} has more than 30 MB. Tell Jarvis where it is, and it reads it there.`);
+      continue;
+    }
+    const work = attach(file).finally(() => arriving.delete(work));
+    arriving.add(work);
+  }
+}
+
+async function attach(file) {
+  const id = `${Date.now()}-${++filesGiven}`;
+  const of = Math.max(1, Math.ceil(file.size / PIECE));
+  // A picture that was copied has no name of its own.
+  const name = file.name || "picture.png";
+  try {
+    for (let n = 0; n < of; n++) {
+      const data = await inBase64(file.slice(n * PIECE, (n + 1) * PIECE));
+      await window.pywebview?.api?.attach(id, name, n, of, data);
+    }
+  } catch {
+    // The drive it was on may be gone. Nobody waits for the rest.
+    showLine(`${name} can't be read.`);
+    ask("detach", id);
+    return;
+  }
+  // Python says so itself in a moment.
+  if (!attached.some(known => known.id === id)) attached.push({id, name, state: "reading"});
+}
+
+function inBase64(piece) {
+  return new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onload = () => done(reader.result.slice(reader.result.indexOf(",") + 1));
+    reader.onerror = fail;
+    // Of nothing at all, there is nothing behind the comma.
+    piece.size ? reader.readAsDataURL(piece) : done("");
+  });
+}
+
+function showAttached({items}) {
+  attached = items;
+  get("attached").hidden = !items.length;
+  get("attached").replaceChildren(...items.map(({id, name, state}) => {
+    const row = make("li");
+    row.dataset.state = state;
+    const how = {arriving: "on its way", reading: "being read", unread: "Jarvis can't show what is in it, but knows where it is"}[state];
+    // The name may have been too long for its place.
+    row.title = how ? `${name}: ${how}` : name;
+    const remove = makeButton("bare icon", "", () => {
+      ask("detach", id);
+      get("input").focus();
+    });
+    remove.append(drawing("i-close"));
+    remove.setAttribute("aria-label", `Remove ${name}`);
+    row.append(apart(name), remove);
+    return row;
+  }));
+}
+
+function takeFiles(event, transfer) {
+  const files = [...transfer?.files ?? []];
+  // The box is out of reach while a panel covers the window.
+  if (!files.length || get("input").closest("[inert]")) return;
+  event.preventDefault();
+  attachFiles(files);
+  get("input").focus();
+}
+
 function send() {
+  if (arriving.size) {
+    // Once is enough, however often the owner presses Enter meanwhile.
+    if (!isSendingSoon) {
+      Promise.allSettled(arriving).then(() => {
+        isSendingSoon = false;
+        send();
+      });
+    }
+    isSendingSoon = true;
+    return;
+  }
   const {value} = get("input");
-  if (!value.trim()) return;
+  if (!value.trim() && !attached.length) return;
   sent = value;
   sentAt = 0;
   ask("send_text", sent);
@@ -824,6 +1031,7 @@ function showVoicePanel(event) {
   get("voice-built-in").hidden = !event.has_key;
   get("voice-done").textContent = event.has_key ? "Done" : "Skip for now";
   get("voice-later").hidden = event.has_key;
+  showLanguages(event);
   showVoices(event);
   showKeyState("voice", event);
   coverWith(get("voice-panel"), event.open, get(needsKey ? "voice-key" : "voice-title"));
@@ -855,6 +1063,25 @@ function makeChoice(group, id, choose, ...text) {
 function showVoices({voices, chosen, kind}) {
   showRows(get("voice-list"), voices, makeVoiceRow, chosen);
   for (const listen of get("voice-list").querySelectorAll("button")) listen.disabled = kind === "busy";
+}
+
+function showLanguages({language, languages = []}) {
+  const list = get("voice-language");
+  if (!list.options.length) {
+    for (const {group, id, name} of languages) {
+      let place = list;
+      if (group) {
+        place = [...list.querySelectorAll("optgroup")].find(({label}) => label === group) ?? make("optgroup");
+        place.label = group;
+        list.append(place);
+      }
+      const row = make("option", "", name);
+      row.value = id;
+      place.append(row);
+    }
+    list.addEventListener("change", () => ask("choose_language", list.value));
+  }
+  list.value = language;
 }
 
 function makeVoiceRow({id, name, about}) {
@@ -908,20 +1135,69 @@ function makeModelRow({id, name, about, price}) {
   return row;
 }
 
+let talksTimer = 0;
+
+function showTalksPanel(event) {
+  const panel = get("talks-panel");
+  if (event.open && panel.hidden) get("talks-words").value = "";
+  showRows(get("talks-list"), event.items, makeTalkRow);
+  get("talks-status").textContent = event.message;
+  get("talks-keep").checked = event.keep;
+  coverWith(panel, event.open, get("talks-words"));
+}
+
+function makeTalkRow({id, title, when, about}) {
+  const open = makeButton("open", "", () => ask("open_talk", id));
+  open.append(make("b", "", title), make("span", "about", when));
+  if (about) open.append(make("span", "about", about));
+  const remove = makeButton("bare icon", "", () => ask("delete_talk", id));
+  remove.append(drawing("i-close"));
+  remove.title = "Move it to the Recycle Bin";
+  remove.setAttribute("aria-label", `Delete ${title}`);
+  const row = make("li");
+  row.append(open, remove);
+  return row;
+}
+
+function findTalks() {
+  // Not at every key: each time all conversations are looked through.
+  clearTimeout(talksTimer);
+  talksTimer = setTimeout(() => ask("find_talks", get("talks-words").value), 250);
+}
+
+function recall({when, turns}) {
+  log.append(make("p", "recalled label", `Earlier conversation, ${when}`));
+  for (const {who, text, time, spoken, planned} of turns) {
+    if (who === "owner") {
+      addTurn("you", whoAsks(spoken, planned), time).append(make("p", "said", text));
+    } else {
+      const turn = addTurn("jarvis", "Jarvis", time);
+      new Stretch(turn).show(text);
+      addCopy(turn);
+    }
+  }
+  showEnd();
+  follow();
+}
+
 function allowPanels() {
   // They would cover a card, or the last seconds before the PC shuts down.
   const mustWait = Boolean(card) || Boolean(countdown && !countdown.at);
   get("voice-name").disabled = !hasVoicePanel || mustWait;
   get("model-name").disabled = mustWait;
+  get("talks").disabled = mustWait;
 }
 
 // Events from Python
 
 const actions = {
   state: takeState,
-  level: showLevel,
-  user: ({text, spoken, time}) => {
-    addTurn("you", spoken ? "You, by voice" : "You", time).append(make("p", "said", text));
+  level: hearVoice,
+  room: hearRoom,
+  user: ({text, spoken, time, files, planned}) => {
+    const turn = addTurn("you", whoAsks(spoken, planned), time);
+    if (text) turn.append(make("p", "said", text));
+    if (files) turn.append(make("p", "files", files.join(", ")));
     // For what was typed, that was done when it was sent. It may have waited since.
     if (spoken) showEnd();
   },
@@ -984,7 +1260,9 @@ const actions = {
     allowPanels();
   },
   hint: ({text}) => showLine(text),
+  copied: showCopied,
   accepted: emptyInput,
+  attached: showAttached,
   next: showNext,
   give_back: giveBack,
   key_panel: showKeyPanel,
@@ -992,6 +1270,8 @@ const actions = {
   voice_panel: showVoicePanel,
   model_used: ({text}) => showNameOn(get("model-name"), text, "Choose the model that thinks for Jarvis"),
   model_panel: showModelPanel,
+  talks_panel: showTalksPanel,
+  recalled: recall,
 };
 
 function receive(events) {
@@ -1028,6 +1308,10 @@ function connectControls() {
     "model-before": () => ask("use_model_before"),
     "model-price": () => ask("open_price_page"),
     "model-done": () => ask("close_model_panel"),
+    talks: () => ask("open_talks"),
+    attach: () => get("files").click(),
+    "talks-done": () => ask("close_talks"),
+    "talks-keep": () => ask("keep_talks", get("talks-keep").checked),
     "voice-open": () => ask("open_voice_page", "key"),
     "voice-save": saveVoiceKey,
     "voice-library": () => ask("open_voice_page", "library"),
@@ -1038,12 +1322,11 @@ function connectControls() {
   };
   for (const id in clicks) get(id).addEventListener("click", clicks[id]);
   // An example only goes into the box. Whether it is sent is for the owner to say.
-  for (const example of get("examples").querySelectorAll("button")) {
-    example.addEventListener("click", () => {
-      get("input").value = example.textContent;
-      get("input").focus();
-    });
-  }
+  const today = EXAMPLES[Math.floor(Date.now() / DAY) % EXAMPLES.length];
+  get("examples").append(...today.map(words => makeButton("", words, () => {
+    get("input").value = words;
+    get("input").focus();
+  })));
 
   get("input").addEventListener("input", () => {
     const {value} = get("input");
@@ -1060,6 +1343,7 @@ function connectControls() {
       if (event.key === "Enter") save();
     });
   }
+  get("talks-words").addEventListener("input", findTalks);
   document.addEventListener("keydown", useShortcut);
   addEventListener("focus", () => { inFrontSince = performance.now(); });
   get("card-body").addEventListener("scroll", showMoreBelow);
@@ -1074,9 +1358,20 @@ function connectControls() {
   for (const kind of ["dragover", "drop"]) {
     addEventListener(kind, event => {
       event.preventDefault();
-      event.dataTransfer.dropEffect = "none";
+      event.dataTransfer.dropEffect = event.dataTransfer.types.includes("Files") ? "copy" : "none";
+      if (kind === "drop") takeFiles(event, event.dataTransfer);
     }, true);
   }
+  document.addEventListener("paste", event => {
+    // What is copied in Word or Excel comes as text and as a picture of it.
+    if (!event.clipboardData?.types.includes("text/plain")) takeFiles(event, event.clipboardData);
+  });
+  get("files").addEventListener("change", () => {
+    attachFiles([...get("files").files]);
+    // Otherwise the same file couldn't be chosen twice.
+    get("files").value = "";
+    get("input").focus();
+  });
 }
 
 function showLarge() {
@@ -1089,7 +1384,7 @@ function showLarge() {
 
 function useShortcut(event) {
   if (!get("key-panel").hidden) return;
-  for (const [panel, close] of [["voice-panel", "close_voice_panel"], ["model-panel", "close_model_panel"]]) {
+  for (const [panel, close] of [["voice-panel", "close_voice_panel"], ["model-panel", "close_model_panel"], ["talks-panel", "close_talks"]]) {
     if (get(panel).hidden) continue;
     if (event.key === "Escape") ask(close);
     return;
@@ -1099,12 +1394,13 @@ function useShortcut(event) {
   // What lies on top goes first. A card is never closed by chance: for it, Esc is a clear no.
   if (event.key === "Escape") card ? answer("no") : closeOverlays() || ask("stop");
   else if (letter === "n") ask("new_conversation");
+  else if (letter === "h" && !get("talks").disabled) ask("open_talks");
   else if (letter === " ") speakUp(event);
   else if (letter === "m" && !get("mic").disabled) get("mic").click();
   else if (event.key === "F11") ask("desk", "full_screen");
   else {
     // Whoever types without clicking into the input first means the input. A space presses buttons and scrolls.
-    const isWriting = event.target.matches("input:not([type='range']), textarea, select");
+    const isWriting = event.target.matches("input:not([type='range'], [type='checkbox']), textarea, select");
     if (isPlain && event.key.length === 1 && event.key !== " " && !isWriting) get("input").focus();
     return;
   }

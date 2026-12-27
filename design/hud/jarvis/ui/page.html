@@ -47,6 +47,8 @@
     <symbol id="i-frame" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol>
     <symbol id="i-unframe" viewBox="0 0 24 24"><path d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></symbol>
     <symbol id="i-new" viewBox="0 0 24 24"><path d="M4 5h16v11H11l-5 4v-4H4zM12 7.8v5.4M9.3 10.5h5.4"/></symbol>
+    <symbol id="i-talks" viewBox="0 0 24 24"><path d="M4.500 12a7.500 7.500 0 1 0 2.600-5.700M4.500 3v4.300h4.300M12 7.800V12l3 2"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M19.500 11.500l-7.700 7.700a5 5 0 0 1-7-7l8.200-8.200a3.300 3.300 0 0 1 4.700 4.700l-8.100 8.100a1.700 1.700 0 0 1-2.400-2.400l7.200-7.200"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 3.5l2.6 5.5 6 .8-4.4 4.2 1.1 6L12 17.1 6.7 20l1.1-6L3.4 9.8l6-.8z"/></symbol>
     <symbol id="i-bin" viewBox="0 0 24 24"><path d="M8.2 8.8 12 2.9l3 4.6M15.9 5.2 15 7.5l-2.5-.3M18.3 12l2.3 4.2-2.2 3.8h-4.6M15.6 17.7 13.8 20l1.8 2.2M9.3 20H5.6l-2.2-3.8 3-5.2M3.9 11.8l2.6-.8.7 2.6"/></symbol>
@@ -87,10 +89,6 @@
     <div id="log" role="log" aria-label="Conversation" tabindex="0"></div>
     <div id="examples">
       <p class="label">You could say</p>
-      <button type="button">What is using my memory?</button>
-      <button type="button">Find my lease and open it.</button>
-      <button type="button">Set a timer for ten minutes.</button>
-      <button type="button">Build a skill to sort photos.</button>
     </div>
     <p id="more" aria-hidden="true" hidden>More below</p>
     <header>
@@ -99,13 +97,17 @@
         <p id="hint">Getting ready. You can type already.</p>
         <p id="line" hidden></p>
       </div>
+      <button type="button" id="talks" class="bare icon" aria-label="Earlier conversations" title="Earlier conversations (Ctrl+H)"><svg><use href="#i-talks"/></svg></button>
       <button type="button" id="new" class="bare icon" aria-label="New conversation" title="New conversation (Ctrl+N)"><svg><use href="#i-new"/></svg></button>
       <button type="button" id="large" class="bare icon" aria-label="Large conversation" title="Large conversation" aria-pressed="false"><svg><use href="#i-large"/></svg></button>
     </header>
     <div id="bar">
       <button type="button" id="mic" class="switch" data-is="loading" disabled><svg><use href="#i-mic"/></svg><span>Loading</span></button>
       <button type="button" id="voice" class="switch" data-is="on"><svg><use href="#i-speaker"/></svg><span>Voice on</span></button>
+      <button type="button" id="attach" class="bare icon" aria-label="Attach files" title="Attach files or pictures. You can also drop them here, or paste a picture."><svg><use href="#i-clip"/></svg></button>
+      <input type="file" id="files" multiple hidden>
       <div class="box">
+        <ul id="attached" aria-label="Attached files" hidden></ul>
         <p id="next" role="status" hidden>Next: <span></span></p>
         <textarea id="input" rows="1" placeholder="Type to Jarvis" aria-label="Type to Jarvis" autocomplete="off"
           spellcheck="false"></textarea>
@@ -219,7 +221,7 @@
   </section>
 
   <section id="centre" aria-label="Jarvis">
-    <div id="title" aria-hidden="true"><i id="flare"></i><p id="logo">J.A.R.V.I.S.</p></div>
+    <div id="title" aria-hidden="true"><canvas id="trace"></canvas><i id="flare"></i><p id="logo">J.A.R.V.I.S.</p></div>
     <div id="stage">
       <svg class="layer arcs" aria-hidden="true"></svg>
       <svg class="layer compass" aria-hidden="true"></svg>
@@ -252,15 +254,14 @@
   </section>
 
   <section id="right" aria-label="System, notepad and news">
-    <p id="brand" aria-hidden="true"><b data-now="owner">Jarvis</b> <span>Industries</span></p>
     <div id="system" data-frame="panel">
       <h2 class="label">System</h2>
-      <button type="button" id="cpu" title="What is using the processor"><span>CPU used</span><b data-now="cpu">--</b><i></i></button>
-      <button type="button" id="ram" title="What is using the memory"><span>RAM used</span><b data-now="ram">--</b><i></i></button>
-      <p id="swap" title="Memory on the disk"><span>Swap used</span><b data-now="swap">--</b><i></i></p>
-      <p><span>Mind</span><button type="button" id="model-name" class="quiet" title="Choose the model that thinks for Jarvis">Model</button></p>
-      <p><span>Voice</span><button type="button" id="voice-name" class="quiet" title="Choose Jarvis's voice" disabled>built-in</button></p>
-      <p class="cost" title="What Claude has cost since Jarvis started. ElevenLabs isn't included."><span>Claude, estimated</span><b data-value="cost">--</b></p>
+      <button type="button" id="cpu" title="What is using the processor"><span>CPU used</span> <b data-now="cpu">--</b><i></i></button>
+      <button type="button" id="ram" title="What is using the memory"><span>RAM used</span> <b data-now="ram">--</b><i></i></button>
+      <p id="swap" title="Memory on the disk"><span>Swap used</span> <b data-now="swap">--</b><i></i></p>
+      <p><span>Mind</span> <button type="button" id="model-name" class="quiet" title="Choose the model that thinks for Jarvis">Model</button></p>
+      <p><span>Voice</span> <button type="button" id="voice-name" class="quiet" title="Choose Jarvis's voice" disabled>built-in</button></p>
+      <p class="cost" title="What Claude has cost since Jarvis started. ElevenLabs isn't included."><span>Claude, estimated</span> <b data-value="cost">--</b></p>
     </div>
     <div id="notes" data-frame="note">
       <textarea id="note" aria-label="Notepad" placeholder="Write something down. It stays here." maxlength="20000" spellcheck="false"></textarea>
@@ -356,7 +357,7 @@
     <h1 id="voice-title" tabindex="-1">Jarvis's voice</h1>
     <div id="voice-form">
       <p>ElevenLabs can give Jarvis a more natural voice<span id="voice-hindi" hidden>, and with it Jarvis also
-        understands and speaks Hindi</span>. That needs a key from your ElevenLabs account. Without one, Jarvis keeps
+        understands and speaks Hindi, Punjabi, Korean, German and many other languages</span>. That needs a key from your ElevenLabs account. Without one, Jarvis keeps
         its built-in voice.</p>
       <ol>
         <li>Open the key page, sign in and create a key. If you are asked what it may do, allow text to speech, speech
@@ -373,6 +374,8 @@
       </div>
     </div>
     <div id="voice-choice">
+      <label for="voice-language" class="label">The language you talk in</label>
+      <select id="voice-language"></select>
       <div id="voice-list" class="choices" role="radiogroup" aria-labelledby="voice-title"></div>
       <div class="panel-links">
         <button type="button" id="voice-library" class="quiet">Open the voice library</button>
@@ -407,6 +410,18 @@
       <button type="button" id="model-before" hidden></button>
       <button type="button" id="model-price" class="quiet">Price page</button>
     </div>
+  </div>
+</div>
+
+<div id="talks-panel" class="panel" role="dialog" aria-labelledby="talks-title" hidden>
+  <div>
+    <h1 id="talks-title" tabindex="-1">Earlier conversations</h1>
+    <p>Click one to go on with it. They are kept only on this PC.</p>
+    <input id="talks-words" type="text" placeholder="Search" aria-label="Search the conversations" autocomplete="off" spellcheck="false">
+    <ul id="talks-list"></ul>
+    <p id="talks-status" class="panel-status" role="status"></p>
+    <label class="keep"><input id="talks-keep" type="checkbox"> <span>Keep what we say from now on</span></label>
+    <div class="panel-foot"><button type="button" id="talks-done">Done</button></div>
   </div>
 </div>
 

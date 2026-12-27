@@ -16,11 +16,15 @@ import psutil
 
 from jarvis import log
 from jarvis.desk.rounds import Round
+from jarvis.browser.window import BrowserWindow
 from jarvis.ui.bridge import PageApi, PageSender, build_page, make_post
 from jarvis.ui.strip import Strip
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from jarvis.app import App
+    from jarvis.browser.downloads import Downloads
     from jarvis.events import Event
     from jarvis.paths import Environment
     from jarvis.single import SingleInstance
@@ -139,6 +143,7 @@ class _Window:
         app.desk.turn_full_screen = self._turn_full_screen
         app.desk.minimise_window = self._minimise
         app.desk.close_window = self._window.destroy
+        self._own_browsers = app.use_browser(self._make_own_browser)
         self._window.events.before_show += self._prepare
         self._window.events.shown += self._come_back_large
         self._window.events.closing += self._begin_closing
@@ -158,8 +163,21 @@ class _Window:
         if self._browser:
             with contextlib.suppress(psutil.Error):
                 self._browser.kill()
+        for browser in self._own_browsers:
+            browser.end()
         if self._failure:
             raise self._failure
+
+    def _make_own_browser(self, name: str, downloads: Downloads) -> BrowserWindow:
+        """A window that Jarvis works in by itself, or shows something in. It opens when it is needed."""
+        folder = self._env.paths.data / "browser"
+        return BrowserWindow(self._post, folder, name, downloads, self._app.open_link, is_hidden=self._env.hidden)
+
+    def _post(self, do: Callable[[], None]) -> None:
+        """Runs it soon on the window's own thread."""
+        from System import Action
+
+        self._window.native.BeginInvoke(Action(do))
 
     def _start_app(self) -> None:
         """The page comes first. While the brain and the voice load as well, it needs seconds longer."""
@@ -224,7 +242,7 @@ class _Window:
     def _prepare(self) -> None:
         form: Any = self._window.native
         self._hwnd = form.Handle.ToInt64()
-        _paint_title_bar(self._hwnd)
+        paint_title_bar(self._hwnd)
         form.webview.CoreWebView2InitializationCompleted += self._browser_started
         form.webview.NavigationStarting += self._page_changes
         # pywebview's own switches for these don't work: until the window is shown, Windows takes the state back.
@@ -423,7 +441,7 @@ def _fitting_size() -> tuple[int, int]:
     return max(SMALLEST[0], min(WIDTH, free_width)), max(SMALLEST[1], min(HEIGHT, free_height))
 
 
-def _paint_title_bar(hwnd: int) -> None:
+def paint_title_bar(hwnd: int) -> None:
     """Gives the title bar the colours of the page. An older Windows ignores what it doesn't know."""
     window_manager = ctypes.WinDLL("dwmapi")
     window_manager.DwmSetWindowAttribute.argtypes = [

@@ -6,9 +6,25 @@ const SVG = "http://www.w3.org/2000/svg";
 const REACH = {arcs: 215, compass: 170, outer: 130, band: 100, sweep: 120, inner: 80, chase: 125, still: 120, disc: 80};
 const BARS = 88;
 const BARS_FROM = 107;
-const LONGEST_BAR = 17;
+// Loud tones shoot out over the dotted ring. The curve makes them stand out from the quiet ones.
+const LONGEST_BAR = 26;
+const BAR_CURVE = 1.5;
+const BARS_REACH = 142;
 const MOST_LEVEL = 20;
 const CALM_LEVEL_EVERY = 250;
+const BANDS = 22;
+// In milliseconds: how long a slice of the sound lasts, and when the last one is over although nothing has come after it
+const SLICE_TIME = 40;
+const GONE_AFTER = 300;
+// How fast everything follows the voice, up and down, and how fast the marks sink that show the loudest moment
+const RISE = 45;
+const FALL = 10;
+const PEAK_FALL = .55;
+const IN_THE_ROOM = .4;
+// The trace beside the name: how often it gets a new line, how many there are, and how far apart
+const TRACE_TIME = .04;
+const TRACE_LENGTH = 120;
+const TRACE_STEP = 5;
 
 // Where the fans begin and end
 const FANS = {
@@ -24,10 +40,14 @@ const layers = {};
 const fans = {};
 let isOnBattery = false;
 let level = 0;
-let levels = Array(BARS / 2 + 1).fill(0);
 let levelDrawn = 0;
-let isLevelNew = false;
 let levelTimer = 0;
+let sinceTrace = 0;
+const sound = {slices: [], cameAt: 0, loudness: 0, strength: 1, deep: 0, middle: 0, sharp: 0, isMoving: false};
+const tones = Array(BANDS).fill(0);
+const peaks = Array(BANDS).fill(0);
+const trace = Array(TRACE_LENGTH).fill(0);
+const inks = {};
 
 function shape(parent, tag, attributes, className) {
   const drawn = document.createElementNS(SVG, tag);
@@ -122,7 +142,7 @@ function drawCore() {
     layer.style.setProperty("--reach", REACH[name]);
     layers[name] = layer;
   }
-  get("level").style.setProperty("--reach", 130);
+  get("level").style.setProperty("--reach", BARS_REACH);
   drawArcs(layers.arcs);
   drawCompass(layers.compass);
   drawRings();
@@ -342,7 +362,7 @@ function drawUsbFan() {
 
 function showUsb({items}) {
   fans.usb.replaceChildren();
-  const rows = items.length ? items.slice(0, MOST_DEVICES) : [{name: "Nothing plugged in"}];
+  const rows = items.length ? items.slice(0, MOST_DEVICES) : [{name: "No devices"}];
   rows.forEach(({name, drive, free, total}, n) => {
     const y = (n - (rows.length - 1) / 2) * 14.5 + 4;
     // Close to the reactor a fan is narrow.
@@ -356,55 +376,167 @@ function showUsb({items}) {
       text.textContent = `${words.slice(0, left).trimEnd()}…${used}`;
     }
   });
-  get("fan-usb").setAttribute("aria-label", `USB: ${items.map(({name}) => name).join(", ") || "nothing plugged in"}`);
+  // There the names are whole.
+  const names = `USB: ${items.map(({name}) => name).join(", ") || "no devices"}`;
+  get("fan-usb").setAttribute("aria-label", names);
+  get("fan-usb").title = `${names}. Bluetooth and devices of Windows`;
 }
 
-// What the voice does
+// What the voice does. Python takes it apart into its tones, from the deepest to the sharpest, and sends some slices at
+// a time. Everything here shows that sound and nothing else: without a voice it stands still.
 
-function drawLevel() {
-  // Every bar is a moment of the voice. The newest is at the bottom, and they run up on both sides.
-  clearTimeout(levelTimer);
-  levelTimer = 0;
-  isLevelNew = false;
-  levelDrawn = performance.now();
-  const canvas = get("level");
-  const size = Math.round(canvas.clientWidth * devicePixelRatio);
-  if (!size) return;
-  if (canvas.width !== size) canvas.width = canvas.height = size;
-  const brush = canvas.getContext("2d");
-  brush.setTransform(size / 260, 0, 0, size / 260, size / 2, size / 2);
-  brush.clearRect(-130, -130, 260, 260);
-  const colours = getComputedStyle(body);
-  const isAsking = body.dataset.state === "approval";
-  for (const isLit of [false, true]) {
-    brush.beginPath();
-    for (let n = 0; n < BARS; n++) {
-      const loud = isAsking ? .5 : levels[Math.min(n, BARS - n)] / MOST_LEVEL;
-      if (loud > .02 !== isLit) continue;
-      const turn = n / BARS * 2 * Math.PI + Math.PI / 2;
-      const end = BARS_FROM + (isLit ? 2.5 + loud * LONGEST_BAR : n % 11 ? 2 : 4.5);
-      brush.moveTo(BARS_FROM * Math.cos(turn), BARS_FROM * Math.sin(turn));
-      brush.lineTo(end * Math.cos(turn), end * Math.sin(turn));
-    }
-    brush.lineWidth = isLit ? 3.2 : 1.6;
-    brush.strokeStyle = colours.getPropertyValue(isLit ? "--signal" : "--quiet");
-    brush.stroke();
-  }
-  layers.disc.style.scale = 1 + .008 * level;
+function hearVoice({value, bands}) {
+  if (document.hidden || idleTimer || !["listening", "speaking"].includes(body.dataset.state)) return;
+  hear(bands ?? [Array(BANDS).fill(value * 5)], value / MOST_LEVEL, 1);
+}
+
+function hearRoom({bands}) {
+  // Nobody has called Jarvis yet. It shows that it has ears, but no more than that.
+  if (document.hidden || idleTimer || body.dataset.state !== "idle") return;
+  hear(bands, 0, IN_THE_ROOM);
+}
+
+function hear(slices, loudness, strength) {
+  Object.assign(sound, {slices, loudness, strength, cameAt: performance.now()});
+  if (!calm.matches) return;
+  levelTimer ||= setTimeout(drawLevel, Math.max(0, levelDrawn + CALM_LEVEL_EVERY - performance.now()));
 }
 
 function hearNothing() {
-  level = 0;
-  levels.fill(0);
+  // What is still to be seen of the voice sinks by itself.
+  sound.slices = [];
+  sound.loudness = 0;
 }
 
-function showLevel({value}) {
-  if (document.hidden || idleTimer || !["listening", "speaking"].includes(body.dataset.state)) return;
-  level = value;
-  levels.unshift(value);
-  levels.length = BARS / 2 + 1;
-  isLevelNew = true;
-  if (calm.matches) levelTimer ||= setTimeout(drawLevel, Math.max(0, levelDrawn + CALM_LEVEL_EVERY - performance.now()));
+function followVoice(seconds) {
+  // Up at once and down slowly, as the needle of an instrument does. seconds: 0 puts everything where it belongs.
+  const age = performance.now() - sound.cameAt;
+  const at = Math.min(Math.floor(age / SLICE_TIME), sound.slices.length - 1);
+  const slice = age < GONE_AFTER || calm.matches ? sound.slices[at] : null;
+  const follow = (now, aim) => seconds ? now + (aim - now) * (1 - Math.exp(-seconds * (aim > now ? RISE : FALL))) : aim;
+  let strongest = 0;
+  for (let n = 0; n < BANDS; n++) {
+    tones[n] = follow(tones[n], (slice?.[n] ?? 0) / 100 * sound.strength);
+    peaks[n] = seconds ? Math.max(tones[n], peaks[n] - seconds * PEAK_FALL) : tones[n];
+    strongest = Math.max(strongest, peaks[n]);
+  }
+  level = follow(level, slice ? sound.loudness : 0);
+  const isMoving = Math.max(strongest, level) > .004;
+  if (!isMoving) {
+    level = 0;
+    tones.fill(0);
+    peaks.fill(0);
+  }
+  const [deep, middle, sharp] = [[0, 7], [7, 14], [14, BANDS]].map(([from, to]) => Math.max(...tones.slice(from, to)));
+  Object.assign(sound, {deep, middle, sharp, isMoving});
+}
+
+function toneAt(list, bar) {
+  // The deepest tone is at the bottom, the sharpest one at the top, and both sides are alike.
+  const at = Math.min(bar, BARS - bar) / (BARS / 2) * (BANDS - 1);
+  const below = Math.floor(at);
+  return list[below] + (list[Math.min(below + 1, BANDS - 1)] - list[below]) * (at - below);
+}
+
+function drawLevel() {
+  // For whatever isn't a movement: another state, another colour, another size of the window.
+  clearTimeout(levelTimer);
+  levelTimer = 0;
+  levelDrawn = performance.now();
+  const colours = getComputedStyle(body);
+  for (const name of ["signal", "quiet", "spark"]) inks[name] = colours.getPropertyValue(`--${name}`);
+  if (calm.matches || isResting()) followVoice(0);
+  drawBars();
+  drawTrace();
+  moveWithVoice();
+}
+
+function canvasOf(id, wide, high) {
+  // Gives back its brush, or nothing if it can't be seen.
+  const canvas = get(id);
+  const [width, height] = [wide, high].map(length => Math.round(length * devicePixelRatio));
+  if (!width || !height) return null;
+  if (canvas.width !== width || canvas.height !== height) Object.assign(canvas, {width, height});
+  return canvas.getContext("2d");
+}
+
+function drawBars() {
+  const size = get("level").clientWidth;
+  const brush = canvasOf("level", size, size);
+  if (!brush) return;
+  const unit = size * devicePixelRatio / 2 / BARS_REACH;
+  brush.setTransform(unit, 0, 0, unit, BARS_REACH * unit, BARS_REACH * unit);
+  brush.clearRect(-BARS_REACH, -BARS_REACH, 2 * BARS_REACH, 2 * BARS_REACH);
+  const isAsking = body.dataset.state === "approval";
+  const paths = {quiet: new Path2D(), signal: new Path2D(), spark: new Path2D()};
+  for (let n = 0; n < BARS; n++) {
+    const turn = n / BARS * 2 * Math.PI + Math.PI / 2;
+    const [x, y] = [Math.cos(turn), Math.sin(turn)];
+    const line = (path, from, to) => { path.moveTo(from * x, from * y); path.lineTo(to * x, to * y); };
+    const loud = isAsking ? .5 : toneAt(tones, n);
+    const lengthOf = strength => 2.5 + strength ** BAR_CURVE * LONGEST_BAR;
+    if (loud > .02) line(paths.signal, BARS_FROM, BARS_FROM + lengthOf(loud));
+    else line(paths.quiet, BARS_FROM, BARS_FROM + (n % 11 ? 2 : 4.5));
+    const peak = isAsking ? 0 : toneAt(peaks, n);
+    if (peak > .05) line(paths.spark, BARS_FROM + lengthOf(peak) + 2, BARS_FROM + lengthOf(peak) + 3.8);
+  }
+  for (const [name, width] of [["quiet", 1.6], ["signal", 3.4], ["spark", 3.4]]) {
+    brush.lineWidth = width;
+    brush.strokeStyle = inks[name];
+    brush.stroke(paths[name]);
+  }
+}
+
+function drawTrace() {
+  // How loud it was, moment by moment. The newest is beside the name, and it runs outwards.
+  const title = get("title");
+  const [wide, high] = [title.clientWidth, title.clientHeight];
+  const brush = canvasOf("trace", wide, high);
+  if (!brush) return;
+  brush.setTransform(devicePixelRatio, 0, 0, devicePixelRatio, wide / 2 * devicePixelRatio, high / 2 * devicePixelRatio);
+  brush.clearRect(-wide / 2, -high / 2, wide, high);
+  const from = get("logo").offsetWidth / 2 + 14;
+  const count = Math.min(trace.length, Math.floor((wide / 2 - from) / TRACE_STEP));
+  brush.fillStyle = inks.signal;
+  for (let n = 0; n < count; n++) {
+    if (trace[n] < .02) continue;
+    const tall = trace[n] * high * .46;
+    brush.globalAlpha = (1 - n / count) ** .8;
+    for (const x of [from + n * TRACE_STEP, -from - n * TRACE_STEP - 2]) brush.fillRect(x, -tall, 2, 2 * tall);
+  }
+  brush.globalAlpha = 1;
+}
+
+function runTrace(seconds) {
+  sinceTrace += seconds;
+  if (sinceTrace < TRACE_TIME) return;
+  sinceTrace = Math.min(sinceTrace - TRACE_TIME, TRACE_TIME);
+  trace.unshift(Math.max(...tones) * .55 + level * .45);
+  trace.length = TRACE_LENGTH;
+}
+
+function moveWithVoice() {
+  // Deep tones push the outer rings, sharp ones the inner blocks, and the ball grows with all of it.
+  const [deep, middle, sharp] = calm.matches ? [0, 0, 0] : [sound.deep, sound.middle, sound.sharp];
+  layers.disc.style.scale = (1 + .16 * level).toFixed(4);
+  layers.outer.style.scale = (1 + .035 * deep).toFixed(4);
+  layers.band.style.scale = (1 - .045 * middle).toFixed(4);
+  layers.inner.style.scale = (1 + .09 * sharp).toFixed(4);
+}
+
+function isVoiceSeen() {
+  return sound.isMoving || trace.some(height => height > 0);
+}
+
+function showVoice(seconds) {
+  const wasSeen = isVoiceSeen();
+  followVoice(seconds);
+  runTrace(seconds);
+  // When it is quiet, nothing has to be drawn.
+  if (!wasSeen && !isVoiceSeen()) return;
+  drawBars();
+  drawTrace();
+  moveWithVoice();
 }
 
 // Everything that moves: the rings, what is drawn in 3D, and the view that follows the mouse. All of it has one clock,
@@ -419,6 +551,7 @@ const STRONGEST_TURN = 9;
 // One turn of each ring in seconds, and how much faster they are in each state
 const TURNS = {outer: 90, band: -70, sweep: 50, inner: -36};
 const SPEEDS = {starting: 3, idle: 1, listening: 3, speaking: 4, thinking: 12};
+const FASTER_WITH_VOICE = 14;
 const CHASE_TURN = 1.2;
 const FIGURE_TURN = 14;
 // The light that runs along the line beside the name: how often, and how long it takes
@@ -501,25 +634,25 @@ function moveScene() {
 }
 
 function picturesNow() {
-  if (body.dataset.state !== "idle" || Math.hypot(aim.x - view.x, aim.y - view.y) > .01) return LIVELY;
+  if (body.dataset.state !== "idle" || isVoiceSeen() || Math.hypot(aim.x - view.x, aim.y - view.y) > .01) return LIVELY;
   return isOnBattery ? SPARING : QUIET;
 }
 
 function paintScene(seconds) {
   const {state} = body.dataset;
   const near = Math.min(1, seconds * 5);
-  pace += ((SPEEDS[state] ?? 0) - pace) * near;
+  if (seconds) showVoice(seconds);
+  pace += ((SPEEDS[state] ?? 0) + level * FASTER_WITH_VOICE - pace) * near;
   turned += seconds * pace;
   busy += ((state === "thinking" ? 1 : state === "starting" ? .5 : 0) - busy) * Math.min(1, seconds * 2.5);
-  heart += (.35 + level / MOST_LEVEL * .65 - heart) * Math.min(1, seconds * 12);
+  heart = .35 + level * .65;
   sceneTime += seconds * (1 + busy * 2);
   for (const name in TURNS) turnLayer(name, turned / TURNS[name]);
   if (state === "thinking") turnLayer("chase", sceneTime / CHASE_TURN);
   moveFlare();
   moveView(near);
-  if (isLevelNew) drawLevel();
   figure.paint(sceneTime / FIGURE_TURN * 2 * Math.PI, {heart, ...limbs});
-  space?.paint(sceneTime, {...reactor(), tiltX: view.x, tiltY: view.y, level: level / MOST_LEVEL, busy});
+  space?.paint(sceneTime, {...reactor(), tiltX: view.x, tiltY: view.y, level, busy});
 }
 
 function turnLayer(name, turns) {

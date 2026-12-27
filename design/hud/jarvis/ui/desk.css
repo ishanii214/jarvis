@@ -12,13 +12,17 @@ html.plain {
 body { background: none; }
 #space { position: fixed; inset: 0; width: 100vw; height: 100vh; }
 
-/* Another look: its colours run outwards from the reactor. */
+/* Another look: its colours run outwards from the reactor. The page has them at once, and a picture of the old ones lies over
+   it with a hole that grows. What is in a picture hears no clicks, so the new page isn't in one. */
+@property --hole { syntax: "<length>"; inherits: false; initial-value: 0px; }
+:root { view-transition-name: none; }
 ::view-transition { pointer-events: none; }
-::view-transition-old(root) { animation: none; }
-::view-transition-new(root) { animation: spread 1.5s cubic-bezier(.3, 0, .35, 1); }
+::view-transition-old(look) {
+  mask: radial-gradient(circle at var(--from-x, 50%) var(--from-y, 40%), transparent var(--hole), #000000 calc(var(--hole) + 1px));
+  animation: spread 1.5s cubic-bezier(.3, 0, .35, 1) both;
+}
 @keyframes spread {
-  from { clip-path: circle(0 at var(--from-x, 50%) var(--from-y, 40%)); }
-  to { clip-path: circle(125vmax at var(--from-x, 50%) var(--from-y, 40%)); }
+  to { --hole: 125vmax; }
 }
 
 /* Colours of what is drawn */
@@ -52,7 +56,7 @@ body { background: none; }
 }
 #month { flex: none; width: 15.2rem; display: flex; align-items: center; justify-content: space-between; }
 #month b { font: 700 max(11px, 1.3rem)/1 var(--panel); white-space: nowrap; letter-spacing: .06em; text-transform: uppercase; color: var(--neon); }
-#month button { width: max(24px, 2.4rem); height: 100%; font: 700 2rem/1 var(--panel); }
+#month button { width: max(24px, 2.4rem); min-width: 16px; height: 100%; font: 700 2rem/1 var(--panel); }
 #days { flex: 1; min-width: 0; display: flex; }
 #days li { flex: 1; min-width: 0; }
 #days button {
@@ -189,7 +193,8 @@ body { background: none; }
 }
 #digital span { display: block; font: 500 max(11px, 1.2rem)/1.1 var(--panel); }
 #digital b { font: 700 max(13px, 1.6rem)/1.15 var(--panel); font-variant-numeric: tabular-nums; }
-#digital small { margin-left: .2rem; font: 700 max(10px, 1rem)/1 var(--panel); color: var(--muted); vertical-align: .4rem; }
+/* Below the time, because beside it the dial would cover the hour. */
+#digital small { display: block; font: 700 max(10px, 1rem)/1 var(--panel); color: var(--muted); }
 
 #drives { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; max-height: 14.4rem; overflow-y: auto; }
 #drives button { height: auto; padding: .2rem .3rem .3rem; display: grid; grid-template-columns: 1.6rem minmax(0, 1fr); gap: .1rem .5rem; align-items: center; border: 0; background: none; font: 500 max(11px, 1.2rem)/1.15 var(--panel); text-align: left; }
@@ -200,9 +205,10 @@ body { background: none; }
 .bar i { display: block; height: 100%; background: linear-gradient(90deg, var(--mid), var(--neon)); box-shadow: 0 0 .6rem var(--glow); }
 .bar.high i { background: var(--amber); }
 
-#energy { width: 9.8rem; align-self: center; }
-#energy b { font-size: 1.5rem; line-height: 1.2; color: var(--neon); }
-#energy .faint { font-size: max(10px, 1rem); line-height: 1.1; }
+/* The lowest line is the longest, so all of them stand a little above the middle. */
+#energy { width: 9.8rem; padding-bottom: .5rem; align-self: center; }
+#energy b { font-size: 1.5rem; line-height: 1.05; color: var(--neon); }
+#energy .faint { font-size: max(10px, 1rem); line-height: 1.1; letter-spacing: 0; }
 #energy.mains b { font-size: 1.15rem; }
 
 #bin { display: flex; align-items: center; justify-content: space-between; gap: .4rem; }
@@ -226,12 +232,13 @@ body { background: none; }
 
 #search { width: 14.6rem; padding: .3rem .8rem .7rem; }
 #search .label { display: block; padding: .1rem 0 .4rem; font-size: max(10px, 1.1rem); line-height: 1.2; color: var(--text); text-align: center; }
-#search input { width: 100%; height: 2.4rem; padding: 0 .5rem; border: 0; background: none; font: 500 max(12px, 1.3rem)/1 var(--plain); }
+#search input { width: 100%; height: max(22px, 2.4rem); padding: 0 .5rem; border: 0; background: none; font: 500 max(12px, 1.3rem)/1 var(--plain); }
 
 /* Beside the reactor: a picture, music, the way to every app, the network */
 
 #second { gap: .8rem; }
-#frame { padding: 0 0 0 .8rem; }
+/* It ends before the words of the fan beside it, however high the reactor stands. */
+#frame { margin-right: 1.4rem; padding: 0 0 0 .8rem; }
 #frame .label { height: 1.7rem; display: flex; justify-content: space-between; gap: 1rem; font-size: max(10px, 1.1rem); line-height: 1.5; letter-spacing: .02em; text-transform: none; white-space: nowrap; }
 #frame .label span:first-child { overflow: hidden; text-overflow: ellipsis; }
 #frame { display: grid; grid-template-columns: 2.2rem minmax(0, 1fr); grid-template-rows: auto 10.6rem; }
@@ -243,28 +250,31 @@ body { background: none; }
 #picture img { display: block; width: 100%; height: 100%; object-fit: cover; }
 #picture:hover { border-color: var(--text); }
 
-#player { width: 15.4rem; margin-top: .8rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
+/* Its right end leaves the fan of the reactor free. */
+#player { width: 12.6rem; margin-top: .8rem; display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; }
 #player p { display: grid; font: 700 max(11px, 1.25rem)/1.3 var(--panel); white-space: nowrap; }
 #player p > * { overflow: hidden; text-overflow: ellipsis; }
 #player p span { font-size: max(10px, 1.1rem); font-weight: 500; color: var(--muted); }
 #player p span:empty { display: none; }
 #player .track { height: .7rem; background: var(--rule); }
 #player .track i { display: block; width: 0; height: 100%; background: linear-gradient(90deg, var(--mid), var(--neon)); box-shadow: 0 0 .8rem var(--glow); }
-#player .keys { display: flex; align-items: center; gap: .4rem; }
-#player .keys span { margin-left: auto; font: 500 max(11px, 1.2rem)/1 var(--panel); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+#player .keys { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem .4rem; margin-left: -.5rem; }
+/* Under the end of the line */
+#player .keys span { order: -1; flex: 1 0 100%; min-height: 1em; text-align: right; font: 500 max(11px, 1.2rem)/1 var(--panel); color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 #player .icon { width: max(24px, 2.6rem); height: max(24px, 2.4rem); padding: 0; display: grid; place-content: center; color: var(--neon); }
 
 #menu { width: 5.4rem; margin-top: auto; }
 #menu .sign { width: 2.5rem; height: 2.5rem; color: var(--mid); transition: color .2s; }
 #menu:hover .sign { color: var(--text); }
 #net { width: 11.4rem; margin: -1.6rem 0 2.4rem 3.4rem; }
-#net b { font-size: max(10px, 1.15rem); line-height: 1.3; }
+#net b { font: 700 max(11px, 1.4rem)/1.1 var(--panel); }
 #net .faint { font: 700 max(10px, 1rem)/1.2 var(--digits); text-transform: uppercase; color: var(--text); }
 #address { position: absolute !important; top: calc(100% + .3rem); right: -1.6rem; max-width: 16.4rem; display: flex; gap: .5rem; font: 600 max(10px, 1.05rem)/1.2 var(--digits); color: var(--muted); white-space: nowrap; }
 #address span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 #address i { flex: none; font-style: normal; color: var(--text); }
 
-#traffic { height: var(--low); flex: none; display: grid; align-content: end; gap: 1rem; padding-bottom: .8rem; }
+/* What is free above the graphs goes first where the column has less room. */
+#traffic { flex: 0 1 var(--low); display: grid; align-content: end; gap: 1rem; padding-bottom: .8rem; }
 .graph canvas { width: 100%; height: 3.4rem; border-bottom: 1px solid var(--neon); box-shadow: 0 .4rem .6rem -.5rem var(--neon); }
 .graph p { display: grid; grid-template-columns: var(--columns, minmax(0, 1fr) auto auto); gap: .9rem; margin-top: .3rem; font: 600 max(10px, 1rem)/1.2 var(--digits); font-variant-numeric: tabular-nums; }
 .graph .label { font-size: max(11px, 1.15rem); line-height: 1.1; letter-spacing: .02em; text-transform: none; color: var(--text); }
@@ -370,6 +380,8 @@ body:is([data-state="starting"], [data-state="no_key"]) .disc { opacity: .7; }
 
 #title { position: absolute; z-index: 1; left: 24%; right: 22%; top: 1rem; height: 4.8rem; display: grid; place-content: center; }
 #title::before { content: ""; position: absolute; inset: calc(50% - 1px) 0 auto; height: 2px; background: linear-gradient(90deg, transparent, var(--mid) 14%, #FFFFFF 50%, var(--mid) 86%, transparent); opacity: .7; }
+/* The voice runs outwards along the line, on both sides of the name. */
+#trace { position: absolute; inset: 0; width: 100%; height: 100%; }
 #logo {
   position: relative;
   font: 900 3.4rem/1 var(--digits);
@@ -390,7 +402,8 @@ body:is([data-state="starting"], [data-state="no_key"]) .disc { opacity: .7; }
 #city { max-width: 100%; min-height: 20px; overflow: hidden; font: 700 max(12px, 1.45rem)/1.3 var(--panel); text-overflow: ellipsis; }
 #weather small { font-size: max(10px, 1.05rem); color: var(--muted); }
 #sky { width: 10rem; }
-#sky b { font-size: 2.9rem; }
+#sky b { font-size: 2.4rem; }
+#sky.long b { font-size: 1.9rem; }
 #sky .sign { width: 4rem; height: 2.8rem; stroke: none; }
 
 #links { justify-self: start; align-self: end; margin: 0 0 1.4rem -.6rem; width: 14rem; padding: 1rem 0 1rem 1.6rem; position: relative; }
@@ -405,10 +418,9 @@ body:is([data-state="starting"], [data-state="no_key"]) .disc { opacity: .7; }
 /* Right: the PC, the notepad, the news */
 
 #right { gap: 1.2rem; }
-#brand { flex: none; height: 2.8rem; padding-right: 1.6rem; overflow: hidden; font: 900 max(12px, 1.55rem)/2.6rem var(--digits); letter-spacing: .04em; text-transform: uppercase; text-align: right; white-space: nowrap; color: var(--neon); border-top: 2px solid var(--neon); clip-path: polygon(0 0, 100% 0, calc(100% - 1.4rem) 100%, 0 100%); }
-#brand :is(b, span) { display: inline-block; font-weight: 900; transform: skewX(-14deg); text-shadow: 0 0 1rem var(--glow); }
 
-#system { flex: none; padding: .5rem 1rem .8rem; display: grid; }
+/* A voice may have a long name, and mustn't push the values out of the window. */
+#system { flex: none; padding: .5rem 1rem .8rem; display: grid; grid-template-columns: minmax(0, 1fr); }
 #system h2 { height: 2.2rem; text-align: center; color: var(--text); }
 #system > :is(p, button) { position: relative; width: 100%; height: max(22px, 2.1rem); padding: 0 .3rem; display: flex; align-items: center; justify-content: space-between; gap: 1rem; border: 0; background: none; font: 700 max(11px, 1.2rem)/1 var(--panel); letter-spacing: 0; }
 #system > :is(p, button) > span { flex: none; color: var(--muted); font-weight: 500; }
@@ -417,8 +429,15 @@ body:is([data-state="starting"], [data-state="no_key"]) .disc { opacity: .7; }
 /* The line below a value is as long as the value is high. */
 #system i { position: absolute; left: 0; bottom: 0; width: 100%; height: 2px; background: linear-gradient(90deg, var(--neon) var(--at, 0%), var(--rule) var(--at, 0%)); }
 #system .high i { background: linear-gradient(90deg, var(--amber) var(--at, 0%), var(--rule) var(--at, 0%)); }
-:is(#voice-name, #model-name) { min-width: 0; height: 100%; padding: 0; overflow: hidden; font: 700 max(11px, 1.2rem)/1.2 var(--panel) !important; text-overflow: ellipsis; }
-:is(#voice-name, #model-name):disabled { border-color: transparent; text-decoration: none; }
+/* What would be a border here, nobody ever sees, and it would cut off the top of a high Hindi sign. */
+:is(#voice-name, #model-name) { min-width: 0; height: 100%; padding: 0; border: 0; overflow: hidden; font: 700 max(11px, 1.2rem)/1.2 var(--panel) !important; text-overflow: ellipsis; }
+:is(#voice-name, #model-name):disabled { text-decoration: none; }
+/* The last sign of a Hindi word can reach a little over its end. Whatever shortens a long name leaves room for that. */
+:is(#voice-name, #model-name, #next-up [data-now], #player p > *, #links li button span, #headlines small, #job, #favourites .name, #launcher-list .name) {
+  margin-left: -2px;
+  padding-inline: 2px;
+}
+:is(#voice-name, #model-name) { margin-right: -2px; }
 
 #notes { flex: 0 1 15rem; min-height: 9rem; display: grid; grid-template-rows: minmax(0, 1fr) auto; }
 #note { width: 100%; height: 100%; padding: 1.2rem 1.6rem .6rem; border: 0; outline-offset: -8px; background: none; resize: none; font: 500 max(12px, 1.35rem)/1.4 var(--plain); }
@@ -578,11 +597,16 @@ body.large :is(#second, #links, #weather, #project, #title) { visibility: hidden
 :is(#right, #weather, #links, #project) { animation: light-up .8s ease-out .9s backwards; }
 #dock { animation: light-up .8s ease-out 1.2s backwards; }
 
-/* A wide, low window, such as one with a title bar: the bin and the uptime stand beside the battery. */
-@media (min-aspect-ratio: 181/100) and (min-width: 1000px) {
-  #left { display: grid; grid-template: 11.6rem auto auto auto auto auto auto auto / 8rem minmax(0, 1fr); gap: .3rem .8rem; align-content: space-between; }
+/* From here on there are three plans: the usual one, the one for a wide and low window, and the one for little room, which has
+   the same limits in page.js. */
+
+/* A wide, low window, such as one with a title bar: the bin and the uptime stand beside the battery. Where that takes more
+   room than usual, the drives scroll. */
+@media (min-aspect-ratio: 181/100) and (min-width: 1080px) and (min-height: 560px) {
+  #left { display: grid; grid-template: 11.6rem minmax(9rem, auto) auto auto auto auto auto auto / 8rem minmax(0, 1fr); gap: .3rem .8rem; align-content: space-between; }
   #left > * { grid-column: 1 / 3; }
   #energy { grid-area: 3 / 1 / 5 / 2 !important; width: 8.4rem; }
+  #energy > span:first-of-type { display: none; }
   #bin { grid-area: 3 / 2 !important; align-self: start; flex-wrap: wrap; gap: .3rem; }
   #bin > * { flex: 1 0 100%; }
   #bin-open { gap: .4rem; }
@@ -591,31 +615,42 @@ body.large :is(#second, #links, #weather, #project, #title) { visibility: hidden
   #uptime { grid-area: 4 / 2 !important; align-self: end; flex-direction: column; gap: 0; padding: .1rem .5rem; line-height: 1.15; }
   #second { gap: .6rem; }
   #net { margin-bottom: 2rem; }
-  #traffic { height: auto; gap: .4rem; padding: 0; }
+  #traffic { flex: none; gap: .4rem; padding: 0; }
   .graph canvas { height: 2.2rem; }
   #notes { flex-basis: 9rem; }
 }
 
-/* Where little room is, the graphs only say how fast it is. */
-@media (max-width: 1180px) {
+/* What opens beside a card leaves it free. */
+@media (min-width: 1080px) and (min-height: 560px) {
+  #card:not([hidden]) ~ #launcher { grid-column: 4; }
+}
+
+/* Where the letters are as small as they may be, the graphs only say how fast it is. */
+@media (max-width: 1279px), (max-height: 639px) {
   .graph { --columns: minmax(0, 1fr) auto; }
   .graph i { display: none; }
 }
 
-/* A narrow window has the conversation, the reactor without its fans, and what the PC is doing. */
-@media (max-width: 999px) {
+/* A narrow or very low window has the conversation, the reactor without its fans, and what the PC is doing. */
+@media (max-width: 1079px), (max-height: 559px) {
   html { font-size: clamp(8.6px, min(100vw / 88, 100vh / 60), 11px); }
-  #month { width: 13rem; }
+  #month { width: 13.8rem; }
+  /* 31 of them in the wide digits would run into each other. */
+  #days { font: 700 max(11px, 1.25rem)/1 var(--panel); }
   #hud { grid-template: 19rem auto auto minmax(0, 1fr) / minmax(0, 1fr) 24rem; gap: 1rem 1.4rem; padding-bottom: 1rem; }
   :is(#second, #right) { display: contents; }
-  :is(#left, #rail, #links, #weather, #dock, #frame, #menu, #net, #traffic, #brand, #notes, #news, .fan, #clock, #title, .arcs, .compass) { display: none; }
+  :is(#left, #rail, #links, #weather, #dock, #frame, #menu, #net, #traffic, #notes, #news, .fan, #clock, #title, .arcs, .compass) { display: none; }
   :is(#talk, #card, #launcher) { grid-area: 1 / 1 / 5 / 2; }
   #alerts { grid-area: 1 / 1; margin-top: 4rem; }
-  :is(#log, #examples) { margin-top: var(--alerts, 0); }
-  #centre { grid-area: 1 / 2; }
+  /* They begin a little below the line above it. */
+  :is(#log, #examples) { margin-top: calc(var(--alerts, 0px) + min(.8rem, var(--alerts, 0px))); }
+  /* A turning square is wider than one that stands straight, and mustn't make the page wider than the window. */
+  #centre { grid-area: 1 / 2; overflow: clip; overflow-clip-margin: 1rem; }
   #stage { --u: min(100cqh / 258, 100cqw / 258); left: 50%; top: 50%; }
   #system { grid-area: 2 / 2; }
   #player { grid-area: 3 / 2; width: auto; margin: 0; }
+  #player .keys { flex-wrap: nowrap; }
+  #player .keys span { order: 0; flex: none; margin-left: auto; }
   #project { grid-area: 4 / 2; }
   body.large #talk { grid-area: 1 / 1 / 5 / 3; }
   body.large :is(#centre, #system, #player) { visibility: hidden; }
