@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en" data-site="dabbaroo" data-name="Dabbaroo" data-locale="en-IN" data-currency="INR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Dabbaroo</title>
+<meta name="description" content="Hot food from kitchens near you in Indiranagar, brought to your door.">
+<meta name="theme-color" content="#f8f5f6">
+<link rel="icon" href="images/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/icons.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+
+<!-- part header -->
+<header class="header" data-part="header">
+<header class="wrap header-bar">
+  <button type="button" class="header-open" data-open="menu" aria-label="Open menu"><i data-icon="menu"></i></button>
+  <a class="header-mark" href="#/" aria-label="Dabbaroo, home"><i data-icon="cooking-pot"></i><span>Dabbaroo</span></a>
+  <button type="button" class="header-place" data-open="place" aria-label="Change delivery address"><i data-icon="map-pin"></i><span class="header-area">Indiranagar</span><i data-icon="chevron-down"></i></button>
+  <nav class="header-nav" aria-label="Main">
+    <a href="#/restaurants" data-for="restaurants restaurant">Restaurants</a>
+    <a href="#/dishes" data-for="dishes">Dishes</a>
+    <a href="#offers">Offers</a>
+    <a href="#/orders" data-for="orders track">My orders</a>
+  </nav>
+  <button type="button" class="header-user" data-open="account"><span class="header-name">Sign in</span></button>
+  <button type="button" class="header-cart" data-open="cart" aria-label="Cart"><i data-icon="shopping-bag"></i><span class="header-cart-word">Cart</span><span class="count header-count" hidden></span></button>
+</header>
+<dialog id="menu" class="drawer left header-drawer" aria-label="Menu">
+  <div class="panel-head between">
+    <p class="header-title"><i data-icon="cooking-pot"></i>Dabbaroo</p>
+    <button type="button" class="icon-btn" data-close aria-label="Close menu"><i data-icon="x"></i></button>
+  </div>
+  <div class="panel-body">
+    <nav class="header-tiers" aria-label="Menu">
+      <a href="#/restaurants" data-for="restaurants restaurant"><i data-icon="store"></i>Restaurants<i data-icon="chevron-right"></i></a>
+      <a href="#/dishes" data-for="dishes"><i data-icon="utensils"></i>Dishes<i data-icon="chevron-right"></i></a>
+      <a href="#offers"><i data-icon="tag"></i>Offers<i data-icon="chevron-right"></i></a>
+      <a href="#/orders" data-for="orders track"><i data-icon="receipt"></i>My orders<i data-icon="chevron-right"></i></a>
+    </nav>
+  </div>
+  <div class="panel-foot">
+    <button type="button" class="btn line wide header-sign" data-open="account"><i data-icon="user"></i><span class="header-name">Sign in</span></button>
+  </div>
+</dialog>
+</header>
+<!-- /part header -->
+
+<main id="content">
+<div data-page="home" data-path="/" data-title="Food delivery in Indiranagar">
+<!-- part hero -->
+<section class="hero" data-part="hero">
+<div class="hero-photo"><img src="images/hero.jpg" alt="Indian dishes served close together, ready to share" fetchpriority="high"></div>
+<div class="wrap hero-content">
+  <h1 class="hero-title">What's for dinner?</h1>
+  <div class="hero-tool">
+    <form class="hero-search" role="search" autocomplete="off">
+      <div class="hero-bar">
+        <i data-icon="search"></i>
+        <label class="sr-only" for="hero-q">Search food or restaurants</label>
+        <input class="hero-input" id="hero-q" name="q" type="text" maxlength="60" placeholder="Biryani, dosa, Tawa Lane…" enterkeyhint="search" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="hero-options">
+        <button class="btn" type="submit">Search</button>
+      </div>
+      <div class="hero-list" hidden></div>
+    </form>
+    <ul class="hero-quick" aria-label="Quick picks">
+      <li><a class="chip" href="#/restaurants?time=25"><i data-icon="clock"></i> Under 25 min</a></li>
+      <li><a class="chip" href="#/restaurants?veg=1"><i data-icon="leaf"></i> Pure veg</a></li>
+      <li><a class="chip" href="#/dishes?price=150"><i data-icon="indian-rupee"></i> Under ₹150</a></li>
+    </ul>
+  </div>
+</div>
+</section>
+<!-- /part hero -->
+
+<!-- part cravings -->
+<section class="cravings" data-part="cravings">
+<div class="wrap">
+  <h2 class="cravings-title">Pick a craving</h2>
+  <div class="rail-frame">
+    <div class="rail cravings-rail"></div>
+  </div>
+</div>
+</section>
+<!-- /part cravings -->
+
+<!-- part offers -->
+<section id="offers" class="offers" data-part="offers">
+<div class="wrap">
+  <h2 class="offers-title">Offers that work today</h2>
+  <ul class="offers-panel" data-reveal></ul>
+</div>
+</section>
+<!-- /part offers -->
+
+<!-- part popular -->
+<section class="popular" data-part="popular">
+<div class="wrap section">
+  <div class="popular-head">
+    <h2>Loved around Indiranagar</h2>
+    <span class="popular-clasp" aria-hidden="true"></span>
+    <a class="popular-all" href="#/restaurants">See all restaurants <i data-icon="arrow-right"></i></a>
+  </div>
+  <ul class="popular-grid" role="list"></ul>
+</div>
+</section>
+<!-- /part popular -->
+
+<!-- part quick -->
+<section class="quick" data-part="quick">
+<div class="quick-split">
+  <div class="quick-photo"><img src="images/thali.jpg" alt="Several Indian dishes served in small bowls" loading="lazy"></div>
+  <div class="quick-body">
+    <h2 class="quick-title">At your door in under 25 minutes</h2>
+    <ul class="quick-list"></ul>
+  </div>
+</div>
+</section>
+<!-- /part quick -->
+
+</div>
+<div data-page="restaurants" data-path="/restaurants" data-title="Restaurants near you" hidden>
+<!-- part results -->
+<section class="results" data-part="results">
+<div class="results-head">
+  <div class="wrap results-intro">
+    <div>
+      <h1>Restaurants near you</h1>
+      <p class="results-lead">Dosa counters, biryani pots and pizza ovens around Indiranagar. Most reach your door in under half an hour.</p>
+      <form role="search">
+        <label class="results-search">
+          <span class="sr-only">Search restaurants</span>
+          <span class="with-icon"><i data-icon="search"></i><input type="search" name="q" placeholder="Search restaurants" autocomplete="off" enterkeyhint="search"></span>
+        </label>
+      </form>
+    </div>
+    <div class="results-tiers">
+      <img src="images/thali.jpg" alt="Several Indian dishes in small bowls">
+      <img src="images/biryani.jpg" alt="Rice cooked with spices">
+      <img src="images/pizza.jpg" alt="A whole pizza from above">
+    </div>
+  </div>
+</div>
+<div class="wrap results-layout">
+  <div class="results-bar">
+    <h2 class="results-count" aria-live="polite"></h2>
+    <button type="button" class="btn line results-toggle" aria-expanded="false" aria-controls="results-filters"></button>
+    <label class="field results-sort"><span>Sort by</span>
+      <select name="sort">
+        <option value="">Recommended</option>
+        <option value="rating">Rating</option>
+        <option value="time">Fastest</option>
+        <option value="cost">Price low to high</option>
+      </select>
+    </label>
+  </div>
+  <aside class="results-filters" id="results-filters" aria-label="Filters">
+    <div class="results-tier">
+      <h2>Filters</h2>
+      <h3 id="results-cuisine">Cuisine</h3>
+      <div class="results-chips results-cuisines" role="group" aria-labelledby="results-cuisine"></div>
+    </div>
+    <div class="results-tier">
+      <label class="field"><span>Rating</span>
+        <select name="rating">
+          <option value="">Any</option>
+          <option value="4">4.0+</option>
+          <option value="4.5">4.5+</option>
+        </select>
+      </label>
+      <label class="field"><span>Price for two</span>
+        <select name="cost">
+          <option value="">Any</option>
+          <option value="300">Up to ₹300</option>
+          <option value="600">Up to ₹600</option>
+          <option value="1000">Up to ₹1,000</option>
+        </select>
+      </label>
+      <label class="field"><span>Delivery time</span>
+        <select name="time">
+          <option value="">Any</option>
+          <option value="20">Under 20 min</option>
+          <option value="25">Under 25 min</option>
+          <option value="35">Under 35 min</option>
+        </select>
+      </label>
+    </div>
+    <div class="results-tier">
+      <div class="results-chips">
+        <button type="button" class="chip" data-flag="veg" aria-pressed="false">Pure veg</button>
+        <button type="button" class="chip" data-flag="offer" aria-pressed="false">Has offers</button>
+      </div>
+      <button type="button" class="btn wide results-done"></button>
+    </div>
+  </aside>
+  <div class="results-list"></div>
+</div>
+</section>
+<!-- /part results -->
+
+</div>
+<div data-page="dishes" data-path="/dishes" data-title="Find a dish" hidden>
+<!-- part dishes -->
+<section class="dishes" data-part="dishes">
+<div class="dishes-top">
+  <div class="wrap dishes-head">
+    <div>
+      <h1 class="dishes-title">Find a dish</h1>
+      <p class="dishes-lead">Every menu near you in one long list. Type what you're hungry for, or start with a cuisine.</p>
+      <form class="dishes-search" role="search" novalidate>
+        <i data-icon="search"></i>
+        <input type="search" name="q" aria-label="Search dishes" placeholder="Search dishes" autocomplete="off" enterkeyhint="search">
+        <button type="button" class="icon-btn dishes-wipe" aria-label="Clear search"><i data-icon="x"></i></button>
+      </form>
+    </div>
+    <div class="dishes-tiffin" aria-hidden="true">
+      <img src="images/thali.jpg" alt="">
+      <img src="images/dosa.jpg" alt="">
+      <img src="images/noodles.jpg" alt="">
+    </div>
+  </div>
+</div>
+<div class="wrap">
+  <div class="dishes-filters" role="group" aria-label="Filter dishes">
+    <div class="rail-frame"><div class="rail dishes-cuisines" role="group" aria-label="Cuisine"></div></div>
+    <div class="dishes-bar">
+      <div class="dishes-diet" role="group" aria-label="Diet">
+        <button type="button" class="chip" data-diet="veg" aria-pressed="false"><i data-icon="leaf"></i>Veg</button>
+        <button type="button" class="chip" data-diet="nonveg" aria-pressed="false"><i data-icon="drumstick"></i>Non-veg</button>
+      </div>
+      <label class="dishes-pick"><span>Price</span>
+        <select name="price"><option value="">Any</option><option value="150">Under ₹150</option><option value="300">Under ₹300</option></select>
+        <i data-icon="chevron-down"></i></label>
+      <label class="dishes-pick"><span>Rating</span>
+        <select name="rating"><option value="">Any</option><option value="4">4.0+</option><option value="4.5">4.5+</option></select>
+        <i data-icon="chevron-down"></i></label>
+      <label class="dishes-pick"><span>Delivery time</span>
+        <select name="time"><option value="">Any</option><option value="20">Under 20 min</option><option value="25">Under 25 min</option><option value="35">Under 35 min</option></select>
+        <i data-icon="chevron-down"></i></label>
+      <label class="dishes-pick"><span>Sort by</span>
+        <select name="sort"><option value="">Popular</option><option value="price">Price low to high</option><option value="rating">Rating</option><option value="time">Fastest</option></select>
+        <i data-icon="chevron-down"></i></label>
+    </div>
+  </div>
+  <div class="dishes-status">
+    <div class="dishes-count" role="status"></div>
+    <div class="dishes-reset"></div>
+  </div>
+  <div class="dishes-results"></div>
+</div>
+</section>
+<!-- /part dishes -->
+
+</div>
+<div data-page="restaurant" data-path="/restaurant/:id" data-title="Restaurant" hidden>
+<!-- part place -->
+<section class="place" data-part="place">
+<div class="wrap place-none" hidden>
+  <div class="empty">
+    <i data-icon="store"></i>
+    <h1 class="place-title">We can't find this restaurant</h1>
+    <p>It may have left Dabbaroo, or the address has a typing mistake.</p>
+    <a class="btn" href="#/restaurants">See all restaurants</a>
+  </div>
+</div>
+<div class="wrap place-main">
+  <div class="place-head"></div>
+  <div class="tabs">
+    <button data-tab="menu">Menu</button>
+    <button data-tab="reviews">Reviews</button>
+    <button data-tab="info">Information</button>
+  </div>
+  <div class="place-panel" data-tab-panel="menu">
+    <div class="place-tools">
+      <div class="field place-search"><div class="with-icon"><i data-icon="search"></i><input type="search" placeholder="Search this menu" aria-label="Search this menu" autocomplete="off"></div></div>
+      <button class="chip place-only" type="button" aria-pressed="false"><i data-icon="leaf"></i> Veg only</button>
+    </div>
+    <p class="place-found" role="status"></p>
+    <div class="place-layout">
+      <nav class="place-nav" aria-label="Sections of the menu"></nav>
+      <div class="place-list"></div>
+    </div>
+  </div>
+  <div class="place-panel" data-tab-panel="reviews"><div class="place-reviews"></div></div>
+  <div class="place-panel" data-tab-panel="info"><div class="place-about"></div></div>
+</div>
+<div class="wrap place-bar" hidden>
+  <div class="place-bar-in"><p></p><button class="btn" type="button" data-open="cart">View cart</button></div>
+</div>
+</section>
+<!-- /part place -->
+
+</div>
+<div data-page="checkout" data-path="/checkout" data-title="Checkout" hidden>
+<!-- part checkout -->
+<section class="checkout" data-part="checkout">
+<div class="wrap">
+  <header class="checkout-head">
+    <h1>Checkout</h1>
+    <p data-intro></p>
+  </header>
+  <div class="empty checkout-empty" data-empty hidden>
+    <i data-icon="cooking-pot"></i>
+    <h2>Your tiffin is empty</h2>
+    <p>Add a dish or two from a kitchen nearby, then come back here to order.</p>
+    <a class="btn" href="#/restaurants">Browse restaurants</a>
+  </div>
+  <div class="checkout-layout" data-layout>
+    <form class="checkout-form" id="checkout-form">
+      <section class="checkout-tier" aria-labelledby="checkout-address">
+        <div class="checkout-title">
+          <span class="checkout-mark"><i data-icon="map-pin"></i></span>
+          <h2 id="checkout-address">Delivery address</h2>
+          <span class="checkout-tick" aria-hidden="true"><i data-icon="circle-check"></i></span>
+        </div>
+        <div class="checkout-fields">
+          <label class="field"><span>Full name</span><input name="name" autocomplete="name" maxlength="60" required data-message="Please enter the name for this order."></label>
+          <label class="field"><span>Phone number</span><input name="phone" type="tel" inputmode="tel" autocomplete="tel-national" pattern="[6-9][0-9]{9}" placeholder="10-digit mobile number" required data-message="Enter a 10-digit mobile number starting with 6, 7, 8 or 9."></label>
+          <label class="field checkout-full"><span>Flat, house and street</span><input name="line" autocomplete="street-address" maxlength="120" placeholder="Flat 302, 6th Cross" required data-message="The rider needs your flat or house and the street."></label>
+          <label class="field"><span>Area</span>
+            <select name="area" required>
+              <option>Indiranagar</option>
+              <option>Domlur</option>
+              <option>Koramangala</option>
+              <option>HAL 2nd Stage</option>
+              <option>Ulsoor</option>
+            </select>
+          </label>
+          <label class="field"><span>Note for the rider <span class="checkout-optional">(optional)</span></span><input name="note" maxlength="140" placeholder="Blue gate, please don't ring"></label>
+        </div>
+      </section>
+      <section class="checkout-tier is-done" aria-labelledby="checkout-time">
+        <div class="checkout-title">
+          <span class="checkout-mark"><i data-icon="clock"></i></span>
+          <h2 id="checkout-time">Delivery time</h2>
+          <span class="checkout-tick" aria-hidden="true"><i data-icon="circle-check"></i></span>
+        </div>
+        <fieldset class="choices">
+          <legend class="sr-only">When should it arrive?</legend>
+          <label class="option"><input type="radio" name="slot" value="As soon as possible" checked><span class="checkout-option"><b>As soon as possible</b><small data-eta></small></span></label>
+          <label class="option"><input type="radio" name="slot" value="In 1 hour"><span class="checkout-option"><b>In 1 hour</b><small data-hours="1"></small></span></label>
+          <label class="option"><input type="radio" name="slot" value="In 2 hours"><span class="checkout-option"><b>In 2 hours</b><small data-hours="2"></small></span></label>
+        </fieldset>
+      </section>
+      <section class="checkout-tier is-done" aria-labelledby="checkout-payment">
+        <div class="checkout-title">
+          <span class="checkout-mark"><i data-icon="wallet"></i></span>
+          <h2 id="checkout-payment">Payment</h2>
+          <span class="checkout-tick" aria-hidden="true"><i data-icon="circle-check"></i></span>
+        </div>
+        <fieldset class="choices">
+          <legend class="sr-only">How would you like to pay?</legend>
+          <label class="option"><input type="radio" name="pay" value="UPI on delivery" checked><span class="checkout-option"><b>UPI on delivery</b><small>Scan the rider's QR code</small></span></label>
+          <label class="option"><input type="radio" name="pay" value="Card on delivery"><span class="checkout-option"><b>Card on delivery</b><small>The rider brings a machine</small></span></label>
+          <label class="option"><input type="radio" name="pay" value="Cash on delivery"><span class="checkout-option"><b>Cash on delivery</b><small>Keep some change handy</small></span></label>
+        </fieldset>
+      </section>
+    </form>
+    <aside class="checkout-bill" aria-label="Your bill" data-bill></aside>
+    <div class="checkout-foot">
+      <p class="notice" data-demo></p>
+      <button class="btn big wide checkout-place" type="submit" form="checkout-form"><span>Place order</span><span data-total></span></button>
+    </div>
+  </div>
+</div>
+</section>
+<!-- /part checkout -->
+
+</div>
+<div data-page="track" data-path="/track/:id" data-title="Track your order" hidden>
+<!-- part track -->
+<section class="track" data-part="track">
+<div class="wrap track-body"></div>
+<p class="sr-only track-live" aria-live="polite"></p>
+<dialog id="track-cancel" class="modal" aria-labelledby="track-cancel-title">
+  <div class="panel-head">
+    <h2 id="track-cancel-title">Cancel this order?</h2>
+    <button class="icon-btn" data-close aria-label="Close"><i data-icon="x"></i></button>
+  </div>
+  <div class="panel-body"><p>The kitchen hasn't started cooking yet, so you can still cancel. You won't have to pay anything.</p></div>
+  <div class="panel-foot row">
+    <button class="btn line" data-close>Keep order</button>
+    <button class="btn track-yes">Yes, cancel</button>
+  </div>
+</dialog>
+</section>
+<!-- /part track -->
+
+</div>
+<div data-page="orders" data-path="/orders" data-title="My orders" hidden>
+<!-- part orders -->
+<section class="orders" data-part="orders">
+<div class="wrap">
+  <header class="orders-head">
+    <h1>My orders</h1>
+    <p class="orders-count"></p>
+  </header>
+  <div class="orders-body"></div>
+  <section class="orders-saved" aria-labelledby="orders-saved-title">
+    <h2 id="orders-saved-title">Saved restaurants</h2>
+    <div class="orders-favourites"></div>
+  </section>
+</div>
+</section>
+<!-- /part orders -->
+
+</div>
+<div data-page="missing" data-path="/missing" hidden>
+<div class="wrap section empty">
+<h1>This page doesn't exist.</h1>
+<a class="btn" href="#/">To the start</a>
+</div>
+</div>
+</main>
+
+<!-- part footer -->
+<footer class="footer" data-part="footer">
+<div class="wrap footer-in">
+  <div class="footer-top">
+    <div>
+      <a class="footer-name" href="#/"><span class="footer-mark"><i data-icon="cooking-pot"></i></span>Dabbaroo</a>
+      <p class="footer-tagline">Hot food from kitchens near you in Indiranagar, brought to your door.</p>
+    </div>
+    <details class="fold footer-help">
+      <summary>Help with an order</summary>
+      <dl class="footer-qa">
+        <div>
+          <dt>Can I cancel my order?</dt>
+          <dd>Yes, until the kitchen starts cooking. Open the order in <a class="footer-inline" href="#/orders">My orders</a> and cancel it there.</dd>
+        </div>
+        <div>
+          <dt>When do I pay?</dt>
+          <dd>On delivery, once the food is in your hands. You choose how you want to pay at checkout.</dd>
+        </div>
+        <div>
+          <dt>How do I change the address?</dt>
+          <dd>Any time before you place the order. <button class="footer-inline" type="button" data-open="place">Change delivery address</button></dd>
+        </div>
+      </dl>
+    </details>
+  </div>
+  <div class="footer-clasp" aria-hidden="true"></div>
+  <div class="footer-links">
+    <nav aria-labelledby="footer-explore">
+      <h2 class="footer-title" id="footer-explore">Explore</h2>
+      <ul class="footer-list">
+        <li><a href="#/restaurants">Restaurants</a></li>
+        <li><a href="#/dishes">Dishes</a></li>
+        <li><a href="#offers">Offers</a></li>
+        <li><a href="#/orders">My orders</a></li>
+      </ul>
+    </nav>
+    <nav class="footer-cuisines" aria-labelledby="footer-cuisines">
+      <h2 class="footer-title" id="footer-cuisines">Cuisines</h2>
+      <ul class="footer-list" data-cuisines></ul>
+    </nav>
+  </div>
+  <p class="footer-last">Dabbaroo is an example site. Restaurants, people, reviews and prices are invented.</p>
+</div>
+<p class="wrap row" style="padding-block:14px;font-size:var(--text-s)"><a href="credits.html">Credits</a></p>
+</footer>
+<!-- /part footer -->
+
+<!-- part cart -->
+<div class="cart" data-part="cart" style="display:contents">
+<dialog id="cart" class="drawer" aria-labelledby="cart-title">
+  <div class="panel-head">
+    <div>
+      <h2 class="cart-title" id="cart-title">Your tiffin</h2>
+      <p class="cart-count" role="status"></p>
+    </div>
+    <button class="icon-btn" type="button" data-close aria-label="Close your tiffin"><i data-icon="x"></i></button>
+  </div>
+  <div class="panel-body">
+    <div class="empty cart-empty">
+      <i data-icon="cooking-pot"></i>
+      <h3>Your tiffin is empty</h3>
+      <p>Pick a kitchen, add a dish, and the first tier lands here.</p>
+      <button class="btn cart-browse" type="button">Browse restaurants</button>
+    </div>
+    <div class="cart-full" hidden>
+      <div class="cart-lid"></div>
+      <ul class="cart-tiers" aria-label="Dishes in your tiffin"></ul>
+      <div class="cart-offer">
+        <form class="cart-form" novalidate>
+          <label class="cart-label" for="cart-code">Offer code</label>
+          <div class="cart-apply">
+            <div class="field"><input id="cart-code" name="code" required maxlength="20" autocomplete="off" autocapitalize="characters" spellcheck="false" data-message="Type a code first, or tap one below."></div>
+            <button class="btn line">Apply</button>
+          </div>
+          <div class="cart-codes" role="group" aria-label="Codes you can use"></div>
+        </form>
+        <div class="cart-applied" hidden></div>
+        <p class="cart-message" role="status"></p>
+      </div>
+      <section class="cart-bill" aria-labelledby="cart-bill-title">
+        <h3 id="cart-bill-title">Bill</h3>
+        <dl></dl>
+      </section>
+    </div>
+  </div>
+  <div class="panel-foot" hidden>
+    <button class="btn big wide cart-go" type="button"></button>
+  </div>
+</dialog>
+</div>
+<!-- /part cart -->
+
+<!-- part dialogs -->
+<div class="dialogs" data-part="dialogs" style="display:contents">
+<dialog id="place" class="modal sheet dialogs-panel" aria-labelledby="dialogs-place-title">
+  <div class="panel-head">
+    <h2 class="dialogs-title" id="dialogs-place-title"><i data-icon="map-pin"></i>Where should we deliver?</h2>
+    <button class="icon-btn" type="button" data-close aria-label="Close"><i data-icon="x"></i></button>
+  </div>
+  <div class="panel-body">
+    <form class="dialogs-tiers dialogs-place" novalidate>
+      <div class="dialogs-tier">
+        <label class="field"><span>Area</span>
+          <select name="area" required>
+            <option>Indiranagar</option>
+            <option>Domlur</option>
+            <option>Koramangala</option>
+            <option>HAL 2nd Stage</option>
+            <option>Ulsoor</option>
+          </select>
+        </label>
+      </div>
+      <div class="dialogs-tier">
+        <label class="field"><span>Flat, house and street</span>
+          <input name="line" required minlength="5" maxlength="120" pattern=".*\S.*" autocomplete="street-address" placeholder="Flat 302, 14th Cross" data-message="Enter your flat or house number and the street.">
+        </label>
+      </div>
+      <button class="btn big wide" type="submit">Save address</button>
+    </form>
+  </div>
+</dialog>
+
+<dialog id="account" class="modal sheet dialogs-panel" aria-labelledby="dialogs-account-title">
+  <div class="panel-head">
+    <h2 class="dialogs-title"><i data-icon="user"></i><span id="dialogs-account-title">Sign in</span></h2>
+    <button class="icon-btn" type="button" data-close aria-label="Close"><i data-icon="x"></i></button>
+  </div>
+  <div class="panel-body">
+    <form class="dialogs-tiers dialogs-signin" novalidate>
+      <div class="dialogs-tier">
+        <label class="field"><span>Your name</span>
+          <input name="name" required maxlength="40" pattern=".*\S.*" autocomplete="name" data-message="Enter the name we should greet you with.">
+        </label>
+        <p class="hint">Your name stays in this browser. No password needed.</p>
+      </div>
+      <button class="btn big wide" type="submit">Continue</button>
+    </form>
+    <div class="dialogs-tiers dialogs-user" hidden>
+      <div class="dialogs-tier">
+        <p class="dialogs-hello"></p>
+        <p class="dialogs-where"></p>
+      </div>
+      <a class="dialogs-tier dialogs-link" href="#/orders"><i data-icon="receipt"></i><span>My orders</span><span class="dialogs-count"></span></a>
+      <button class="btn line wide dialogs-out" type="button">Sign out</button>
+    </div>
+  </div>
+</dialog>
+</div>
+<!-- /part dialogs -->
+
+<script src="js/base.js"></script>
+<script src="js/data.js"></script>
+<script src="js/site.js"></script>
+</body>
+</html>
