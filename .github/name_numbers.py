@@ -1,7 +1,7 @@
 """How sure Whisper is of "Jarvis" as the first word, for calls and for words that sound like it, spoken by Piper's voices.
 
 It cuts the sound as jarvis/voice/engine.py does: from 4 frames before somebody begins to speak, once after 8 frames and once after 15.
-name_numbers.py <file for the numbers>. The Hindi voices come from the same place as Jarvis's own, and are only used here."""
+name_numbers.py <file for the numbers> <which part> <of how many>. Each part takes some of the voices. The Hindi voices come from the same place as Jarvis's own, and are only used here."""
 from __future__ import annotations
 
 import json
@@ -63,6 +63,7 @@ def main() -> None:
     ids = json.loads(file.with_name(f"{file.name}.json").read_text(encoding="utf-8"))["speaker_id_map"]
     english = load_voice(file)
     who = [(f"indian-{name}", english, ids[name], ENGLISH) for name in INDIAN] + [(f"other-{n}", english, n, ENGLISH) for n in OTHERS]
+    part, parts = int(sys.argv[2]), int(sys.argv[3])
     for name in ("pratham", "priyamvada", "rohan"):
         there = MODELS / "hindi" / f"{name}.onnx"
         there.parent.mkdir(parents=True, exist_ok=True)
@@ -70,7 +71,7 @@ def main() -> None:
             urllib.request.urlretrieve(VOICES.format(name) + end, f"{there}{end}")
         who.append((f"hindi-{name}", load_voice(there), None, HINDI))
     rows = []
-    for name, voice, speaker, texts in who:
+    for name, voice, speaker, texts in who[part::parts]:
         for is_call, said in texts.items():
             for text in said:
                 for speed in SPEEDS:
