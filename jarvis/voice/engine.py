@@ -72,7 +72,7 @@ KEPT_BEFORE_NAME = 4
 NAME_TAKES = 8
 NAME_TAKES_LONGER = 15
 LEAST_SPEECH_IN_NAME = 3
-SURELY_NAME = 0.03
+SURELY_NAME = 0.02
 MAYBE_NAME = 0.001
 # If the answer takes longer, what was said is too long ago.
 LATEST_ANSWER = 40

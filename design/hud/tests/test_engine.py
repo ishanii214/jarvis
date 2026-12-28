@@ -449,7 +449,7 @@ def slowly(b: Bench, frames: list[Frame]) -> None:
         time.sleep(0.01)
 
 
-@pytest.mark.parametrize("answers, looks, called", [([0.9], 1, True), ([0.03], 1, True), ([0.0009], 1, False), ([0.01, 0.2], 2, True), ([0.01, 0.02], 2, False)])
+@pytest.mark.parametrize("answers, looks, called", [([0.9], 1, True), ([0.02], 1, True), ([0.0009], 1, False), ([0.01, 0.2], 2, True), ([0.01, 0.019], 2, False)])
 def test_e01_the_name_alone(bench: Callable[..., Bench], answers: list[float], looks: int, called: bool) -> None:
     b = bench()
     asked = names(b, *answers)
