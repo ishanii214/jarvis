@@ -25,18 +25,31 @@ VOICES = "https://huggingface.co/rhasspy/piper-voices/resolve/main/hi/hi_IN/{0}/
 FRAME, BEFORE, LOOKS = 1280, 4, (8, 15)
 INDIAN = ("p248", "p251", "p376")
 OTHERS = (23, 64, 10, 4, 57, 104, 81, 19)
+# With these, the limit was tested after it had been chosen with those above.
+FRESH = (60, 76, 69, 88, 12, 31, 45, 97)
 SPEEDS = (0.85, 1.0, 1.15)
-RIVALS = (" Java", " Javed", " Javid", " Jarvid", " Travis", " Service", " Charles", " Harvest", " Job", " Jar", " Jab", " Jared", " Jarv", " Jervis", " Javis", " Jarves")
 ENGLISH = {
     True: ["Jarvis.", "Jarvis, what time is it?", "Jarvis, open YouTube.", "Jarvis play a song."],
     False: ["Javed.", "Javed, come here.", "Javed is not at home.", "Java.", "Java is hard to learn.", "Java update.", "Jarred, come here.", "Jar of honey, please.",
             "Travis, come here.", "Service is slow today.", "Charles is here.", "Harvest time is over.", "January was cold.", "Jaipur is far away.", "Jasmine, come here.",
             "Jaws is a good film.", "Nervous people talk a lot.", "Harvey, come here.", "Garbage is out.", "Job is done.", "Just this once.", "Yes, of course."],
 }
+MORE_ENGLISH = {
+    True: ["Jarvis, call mum.", "Jarvis, what is the weather like?", "Jarvis, stop."],
+    False: ["Javed called me yesterday.", "Java is a language.", "Did you eat yet?", "The bus is late again.", "I think so too.", "Where are my keys?", "Turn left at the shop.",
+            "Charge your phone.", "Darling, dinner is ready.", "Jealous people are tiring.", "Germany won the match.", "Chai is ready.", "John is on the phone.", "Joining us is easy.",
+            "Jeffrey, wait for me.", "Junk food is bad for you.", "Dave is my brother.", "Drivers must stop here.", "Archives are closed.", "Carves wood for a living.", "Mum, look at this.",
+            "Gravy is on the table.", "Let me see it.", "Good morning everybody.", "Javelin throwing is fun."],
+}
 HINDI = {
     True: ["जार्विस।", "जार्विस, समय क्या हुआ है?", "जार्विस, यूट्यूब खोलो।", "जारविस गाना चलाओ।", "जर्विस, लाइट बंद करो।"],
     False: ["जावेद।", "जावेद, इधर आओ।", "जावेद घर पर नहीं है।", "जावा सीखना मुश्किल है।", "जवाब दो।", "जल्दी करो।", "जारी रखो।", "ज़रा सुनो।", "जाओ यहाँ से।", "सर्विस अच्छी है।",
             "जब वह आया।", "जानवर बाहर है।", "जयपुर दूर है।", "चार बजे आना।", "जान बूझकर किया।", "हाँ, ठीक है।"],
+}
+MORE_HINDI = {
+    True: ["जार्विस, मम्मी को फ़ोन करो।", "जार्विस, मौसम कैसा है?", "जार्विस, रुको।"],
+    False: ["जावेद का फ़ोन आया था।", "जावा एक भाषा है।", "खाना तैयार है।", "बस देर से आएगी।", "चाय बनाओ।", "ज़रूर आऊँगा।", "जाना है मुझे।", "जार भर दो।", "चार्जर कहाँ है?", "यार, सुनो तो।",
+            "ज़्यादा मत बोलो।", "दरवाज़ा बंद करो।", "मेरी चाबी कहाँ है?", "जब भी आओ बताना।", "जाड़े में ठंड होती है।", "आज छुट्टी है।"],
 }
 
 
@@ -62,7 +75,7 @@ def main() -> None:
     file = MODELS / "piper" / "en_GB-vctk-medium.onnx"
     ids = json.loads(file.with_name(f"{file.name}.json").read_text(encoding="utf-8"))["speaker_id_map"]
     english = load_voice(file)
-    who = [(f"indian-{name}", english, ids[name], ENGLISH) for name in INDIAN] + [(f"other-{n}", english, n, ENGLISH) for n in OTHERS]
+    who = [(f"indian-{name}", english, ids[name], ENGLISH) for name in INDIAN] + [(f"other-{n}", english, n, ENGLISH) for n in OTHERS] + [(f"fresh-{n}", english, n, ENGLISH) for n in FRESH]
     part, parts = int(sys.argv[2]), int(sys.argv[3])
     for name in ("pratham", "priyamvada", "rohan"):
         there = MODELS / "hindi" / f"{name}.onnx"
@@ -73,13 +86,14 @@ def main() -> None:
     rows = []
     for name, voice, speaker, texts in who[part::parts]:
         for is_call, said in texts.items():
-            for text in said:
+            more = (MORE_ENGLISH if texts is ENGLISH else MORE_HINDI)[is_call]
+            for text in said + more:
                 for speed in SPEEDS:
                     looks = looks_of(spoken(voice, text, speaker, speed, noise), vad)
-                    found = [how_probable(whisper, look, " Jarvis", *RIVALS) for look in looks]
-                    rows.append({"who": name, "call": is_call, "text": text, "speed": speed, "p": [[[float(f"{p:.2g}") for p in word] for word in one] for one in found]})
+                    found = [how_probable(whisper, look, " Jarvis") for look in looks]
+                    rows.append({"who": name, "call": is_call, "text": text, "fresh": text in more or name.startswith("fresh"), "speed": speed, "p": [[[float(f"{p:.2g}") for p in word] for word in one] for one in found]})
         print(name, flush=True)
-    Path(sys.argv[1]).write_text(json.dumps({"words": [" Jarvis", *RIVALS], "rows": rows}, ensure_ascii=False), encoding="utf-8")
+    Path(sys.argv[1]).write_text(json.dumps({"words": [" Jarvis"], "rows": rows}, ensure_ascii=False), encoding="utf-8")
 
 
 main()

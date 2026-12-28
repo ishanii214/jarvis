@@ -21,7 +21,7 @@ jobs:
     timeout-minutes: 60
     strategy:
       matrix:
-        part: [0, 1, 2, 3, 4, 5, 6]
+        part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@v6
         with:
@@ -31,5 +31,5 @@ jobs:
           python-version: "3.13"
       - run: pip install -q numpy==2.5.5 scipy onnxruntime==1.32.0 faster-whisper==1.2.1 piper-tts==1.9.2 && pip install -q --no-deps openwakeword==0.6.0 && pip install -q requests tqdm
       - run: python .github/checkup.py models
-      - run: python .github/name_numbers.py numbers.json ${{ matrix.part }} 7
+      - run: python .github/name_numbers.py numbers.json ${{ matrix.part }} 11
       - run: gzip -9 -c numbers.json | base64 -w 4000 | sed 's/^/NUMBERS /'
