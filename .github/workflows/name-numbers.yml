@@ -1,0 +1,28 @@
+name: How well is the name alone heard?
+
+# Measures the name alone against words that sound like it. It only gives numbers, and never fails because of them.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/name_numbers.py"
+      - ".github/workflows/name-numbers.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: pip install -q numpy==2.5.5 scipy onnxruntime==1.32.0 faster-whisper==1.2.1 piper-tts==1.9.2 && pip install -q --no-deps openwakeword==0.6.0 && pip install -q requests tqdm
+      - run: python .github/checkup.py models
+      - run: python .github/name_numbers.py numbers.json
+      - run: gzip -9 -c numbers.json | base64 -w 4000 | sed 's/^/NUMBERS /'
